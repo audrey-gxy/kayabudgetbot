@@ -2,67 +2,252 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Expenses</title>
+<script>
+// Runs first, written in old-style code on purpose: if the app fails to start, say why on screen (phones have no error console).
+function showProblem(text) {
+  var box = document.getElementById('problem');
+  if (!box) { box = document.createElement('div'); box.id = 'problem'; box.setAttribute('role', 'alert'); (document.body || document.documentElement).appendChild(box); }
+  box.textContent = 'Something went wrong: ' + text;
+}
+window.addEventListener('error', function (e) {
+  if (!e.filename || e.filename.indexOf(location.origin) !== 0) return; // ignore other sites' scripts
+  showProblem(e.message + (e.lineno ? ' (line ' + e.lineno + ')' : ''));
+});
+window.addEventListener('unhandledrejection', function (e) { showProblem(String(e.reason && e.reason.message || e.reason)); });
+</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px; font: 16px system-ui, sans-serif;
-    background: var(--tg-theme-secondary-bg-color, #f1f1f4);
-    color: var(--tg-theme-text-color, #111); }
-  .card { background: var(--tg-theme-bg-color, #fff); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-  input, select, button { font: inherit; color: inherit; border-radius: 8px; border: 1px solid #8884; padding: 10px; background: transparent; }
-  input, select { width: 100%; min-width: 0; margin-bottom: 8px; }
-  option { color: #111; }
-  button { cursor: pointer; }
-  button.primary { width: 100%; border: 0; background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
-  button:disabled { opacity: .5; }
+  /* Colours come from the theme picker (see "theme" in the script). These are only first-paint fallbacks. */
+  :root {
+    --bg: #f6f1f8; --card: #fff; --soft: #f0e9f3; --line: #e3d9e8; --raise: #fff;
+    --text: #24182b; --text2: #58485f; --hint: #776a7d;
+    --accent: #a43fc4; --accent-ink: #fff; --accent-soft: #f0dff6;
+    --hero-a: #a43fc4; --hero-b: #c9347f; --hero-ink: #fff;
+    --danger: #c93434; --shadow: 0 14px 34px -18px #5b3a6a66;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; padding: 14px 14px 120px; min-height: 100vh; overflow-x: hidden;
+    font: 16px/1.35 ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); transition: background-color .25s; }
+  body.modal { overflow: hidden; }
+  #app { max-width: 520px; margin: 0 auto; }
+  [hidden] { display: none !important; }
+
+  .card { background: var(--card); border-radius: 26px; padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow); }
+  h2 { font-size: 15px; font-weight: 800; margin: 0 0 10px; }
+  .hint { color: var(--hint); font-size: 13px; }
   .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-  .hint { color: var(--tg-theme-hint-color, #777); font-size: 13px; }
-  .total { font-size: 30px; font-weight: 700; text-align: center; margin: 8px 0; }
-  .bar { height: 6px; border-radius: 3px; background: var(--tg-theme-button-color, #2481cc); margin: 4px 0 10px; }
-  .item { padding: 8px 0; border-bottom: 1px solid #8883; }
-  .item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .item button { border: 0; color: var(--tg-theme-destructive-text-color, #d33); }
+  .grow { flex: 1; min-width: 0; }
+  .loading { opacity: .55; transition: opacity .15s; }
+  .empty { text-align: center; padding: 22px 8px; color: var(--text2); }
+  .empty .e { display: block; font-size: 34px; margin-bottom: 6px; }
+
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 10px 18px;
+    border-radius: 999px; font-weight: 800; background: var(--soft); color: var(--text); transition: transform .12s, opacity .2s; }
+  .btn:active, .tile:active, #nav button:active { transform: scale(.96); }
+  .btn.primary { width: 100%; min-height: 52px; font-size: 17px; background: var(--accent); color: var(--accent-ink); }
+  .btn.wide { width: 100%; }
+  .btn.small { min-height: 34px; padding: 4px 14px; font-size: 13px; }
+  .btn.danger { width: 100%; margin-top: 8px; background: none; color: var(--danger); }
+  .btn.round { width: 44px; padding: 0; font-size: 20px; flex: none; }
+  body.busy .btn.primary, body.busy .btn.danger { opacity: .55; pointer-events: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  input, select { font: inherit; color: inherit; width: 100%; min-width: 0; min-height: 48px; padding: 11px 14px; margin: 0;
+    border: 2px solid transparent; border-radius: 16px; background: var(--soft); outline: none; -webkit-appearance: none; appearance: none; }
+  input:focus, select:focus { border-color: var(--accent); }
+  input:focus-visible, select:focus-visible { outline: none; } /* the coloured border already shows focus */
+  input::placeholder { color: var(--hint); opacity: 1; }
+  input[type=date] { text-align: left; }
+  input::-webkit-date-and-time-value { text-align: left; }
+  select { padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 14px center; }
+  label.field { display: block; font-size: 13px; font-weight: 700; color: var(--text2); margin: 12px 0 6px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; overflow: hidden; color: var(--hero-ink); background: linear-gradient(135deg, var(--hero-a), var(--hero-b)); }
+  .hero::before, .hero::after { content: ""; position: absolute; border-radius: 50%; background: currentColor; opacity: .1; pointer-events: none; }
+  .hero::before { width: 190px; height: 190px; right: -60px; top: -80px; }
+  .hero::after { width: 120px; height: 120px; right: 40px; bottom: -70px; }
+  .hero > * { position: relative; }
+  .lab { font-size: 14px; font-weight: 700; opacity: .92; }
+  .big { font-size: clamp(34px, 11.5vw, 52px); font-weight: 800; line-height: 1.08; letter-spacing: -.02em; margin: 2px 0 10px; overflow-wrap: anywhere; }
+  .glass { position: relative; isolation: isolate; }
+  .glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: currentColor; opacity: .18; }
+  .meter { height: 10px; border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
+  .meter i { display: block; height: 100%; min-width: 10px; border-radius: 999px; background: currentColor; transition: width .5s cubic-bezier(.2,.8,.2,1); }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .pill { border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+  .pill b { font-weight: 800; }
+  button.pill { min-height: 34px; }
+
+  /* ---------- add / edit form ---------- */
+  .amount { display: flex; align-items: center; gap: 6px; padding: 4px 16px; margin-bottom: 10px; border-radius: 20px;
+    background: var(--soft); border: 2px solid transparent; }
+  .amount:focus-within { border-color: var(--accent); }
+  .amount .cur { font-size: 22px; font-weight: 800; color: var(--hint); }
+  .amount input { border: 0; border-radius: 0; background: none; padding: 6px 0; font-size: 30px; font-weight: 800; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; padding: 8px 2px;
+    border-radius: 18px; border: 2px solid transparent; background: var(--soft); color: var(--text2); font-size: 11.5px; font-weight: 700;
+    transition: transform .12s, background-color .15s; }
+  .tile .e { font-size: 22px; line-height: 1.15; }
+  .tile.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .form > input { margin-bottom: 10px; }
+  .when { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .when .btn { padding: 10px 12px; font-size: 13px; flex: none; }
+  .when input { flex: 1 1 150px; padding-left: 10px; padding-right: 8px; }
+  .when .btn.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+
+  /* ---------- lists ---------- */
+  .item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; text-align: left; border-radius: 14px; }
+  .ico { flex: none; width: 42px; height: 42px; border-radius: 14px; background: var(--soft); display: grid; place-items: center; font-size: 20px; }
+  .item .t, .item .hint { display: block; }
+  .item .t { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .amt { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .day { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; color: var(--text2); padding: 12px 0 2px; }
+  .day:first-child { padding-top: 0; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px; margin: 10px -2px 0; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; min-height: 36px; padding: 6px 12px; border-radius: 999px; background: var(--soft); color: var(--text2); font-size: 13px; font-weight: 700; }
+  .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+
+  /* ---------- segmented control ---------- */
+  .seg { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--soft); }
+  .seg button { flex: 1; min-height: 36px; padding: 0 6px; border-radius: 999px; font-size: 14px; font-weight: 800; color: var(--text2); white-space: nowrap; }
+  .seg button[aria-checked=true] { background: var(--raise); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+  .nav { margin: 10px 0 0; }
+  .nav strong { text-align: center; flex: 1; }
+
+  /* ---------- insights ---------- */
+  .delta { display: inline-block; border-radius: 999px; padding: 5px 12px; background: var(--soft); color: var(--text2); font-size: 13px; font-weight: 700; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .stat { background: var(--soft); border-radius: 18px; padding: 10px 12px; min-width: 0; }
+  .stat .l { font-size: 12px; font-weight: 700; color: var(--text2); }
+  .stat .v { font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+  .stat .s { font-size: 12px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plot { position: relative; margin-top: 12px; }
+  .plot svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+  .plot text { font-size: 10.5px; fill: var(--hint); font-variant-numeric: tabular-nums; }
+  .plot text.lbl { fill: var(--text2); font-weight: 700; font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+  .plot .grid { stroke: var(--line); stroke-width: 1; }
+  .plot .col { fill: var(--accent); transition: opacity .15s; transform-box: fill-box; transform-origin: center bottom; animation: grow .45s cubic-bezier(.2,.8,.2,1); }
+  .plot.has-sel .col { opacity: .38; }
+  .plot.has-sel .col.on { opacity: 1; }
+  .plot .hit { fill: transparent; outline: none; cursor: pointer; }
+  .plot .hit:focus-visible { stroke: var(--accent); stroke-width: 2; }
+  .plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .plot .area { fill: var(--accent); opacity: .1; }
+  .plot .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .plot .cross { stroke: var(--hint); stroke-width: 1; }
+  .plot .budget { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 4 4; }
+  .tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -100%); white-space: nowrap;
+    padding: 6px 10px; border-radius: 12px; background: var(--text); color: var(--card); font-size: 12px; box-shadow: 0 6px 16px -6px rgba(0,0,0,.4); }
+  .tip b { display: block; font-size: 14px; }
+  .catrow { display: flex; gap: 12px; align-items: center; padding: 7px 0; }
+  .hbar { height: 10px; margin: 4px 0 3px; }
+  .hbar i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; transform-origin: left; animation: growx .45s cubic-bezier(.2,.8,.2,1); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 4px; }
+  caption { text-align: left; font-size: 13px; font-weight: 800; color: var(--text2); padding: 12px 0 2px; }
+  th { text-align: left; font-size: 12px; font-weight: 700; color: var(--hint); padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 4px; border-bottom: 1px solid var(--line); }
+  .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tfoot td { font-weight: 800; border-bottom: 0; }
+
+  /* ---------- settings ---------- */
+  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 6px; }
+  .sw { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text2); padding: 4px 0; border-radius: 14px; }
+  .sw .dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; box-shadow: 0 0 0 3px var(--card), 0 0 0 5px transparent; transition: box-shadow .15s; }
+  .sw[aria-checked=true] { color: var(--text); }
+  .sw[aria-checked=true] .dot { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--accent); }
+  input[type=range] { height: 16px; min-height: 0; padding: 0; border: 0; border-radius: 999px; margin: 8px 0 4px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+
+  /* ---------- bottom bar, sheet, toast ---------- */
+  #nav { position: fixed; z-index: 10; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: min(calc(100% - 24px), 496px); display: flex; gap: 4px; padding: 6px; border-radius: 28px; background: var(--card);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 30px -12px rgba(0,0,0,.35); }
+  #nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 7px 2px 6px; border-radius: 22px;
+    font-size: 11px; font-weight: 800; color: var(--hint); transition: transform .12s, background-color .15s; }
+  #nav .e { font-size: 20px; line-height: 1.2; filter: grayscale(.7); opacity: .7; }
+  #nav button[aria-selected=true] { background: var(--accent-soft); color: var(--text); }
+  #nav button[aria-selected=true] .e { filter: none; opacity: 1; }
+  body.kb #nav, body.modal #nav { display: none; }
+  #sheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); animation: fade .2s; }
+  .sheet-panel { width: min(100%, 520px); max-height: 94vh; overflow: auto; padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 28px 28px 0 0; background: var(--card); animation: up .26s cubic-bezier(.2,.8,.2,1); }
+  .sheet-panel h2 { font-size: 17px; margin: 0; }
+  .sheet-top { margin-bottom: 12px; }
+  #toast { position: fixed; z-index: 30; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 16px);
+    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 22px; background: var(--text); color: var(--card);
+    font-size: 14px; font-weight: 700; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  body.kb #toast, body.modal #toast { bottom: 24px; }
+
+  #problem { position: fixed; z-index: 99; left: 12px; right: 12px; top: 12px; padding: 12px 14px; border-radius: 16px;
+    background: #b3261e; color: #fff; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  .tab { animation: fadeup .22s ease-out; }
+  @keyframes fadeup { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes up { from { transform: translateY(100%); } }
+  @keyframes grow { from { transform: scaleY(0); } }
+  @keyframes growx { from { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<form class="card" id="form">
-  <input id="amount" type="text" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
-  <select id="category" aria-label="Category"></select>
-  <input id="note" maxlength="60" placeholder="Note (optional)" aria-label="Note">
-  <input id="date" type="date" aria-label="Date" required>
-  <button class="primary" id="save" disabled>Add expense</button>
-</form>
-
-<div class="card">
-  <div class="row">
-    <button type="button" id="prev" aria-label="Previous month">‹</button>
-    <strong id="monthLabel"></strong>
-    <button type="button" id="next" aria-label="Next month">›</button>
-  </div>
-  <div class="total" id="total">…</div>
-  <div id="summary"></div>
-</div>
-
-<div class="card">
-  <div id="list"></div>
-  <button type="button" id="export" style="width:100%;margin-top:10px">Copy month as CSV</button>
-</div>
-<div class="hint" id="status"></div>
+<noscript><div class="card" style="margin: 0 0 12px"><strong>This screen cannot run here.</strong><br>Open the app from its web address or from the Telegram bot. Opening the file on its own (for example from Files or a chat attachment) only shows an empty shell.</div></noscript>
+<main id="app">
+  <section class="tab" id="tab-home" role="tabpanel" aria-label="Home">
+    <div id="homeHero"></div>
+    <div class="card" id="homeForm"><h2>Add an expense</h2></div>
+    <div class="card" id="homeRecent"></div>
+  </section>
+  <section class="tab" id="tab-insights" role="tabpanel" aria-label="Insights" hidden>
+    <div class="card" id="insControls"></div>
+    <div id="insBody"></div>
+  </section>
+  <section class="tab" id="tab-history" role="tabpanel" aria-label="History" hidden>
+    <div class="card" id="hisControls"></div>
+    <div class="card" id="hisBody"></div>
+  </section>
+  <section class="tab" id="tab-settings" role="tabpanel" aria-label="Settings" hidden></section>
+</main>
+<nav id="nav" role="tablist" aria-label="Sections"></nav>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const CURRENCY = 'SGD';
+'use strict';
+/* =====================================================================
+   Things you may want to edit
+   ===================================================================== */
 // Only add new categories at the END: saved expenses refer to them by position.
-const CATEGORIES = ['🍜 Food', '🚌 Transport', '🛍 Shopping', '🏠 Bills', '🎮 Fun', '💊 Health', '📦 Other'];
+const CATS = [
+  ['🍜', 'Food'], ['🚌', 'Transport'], ['🛍', 'Shopping'], ['🏠', 'Bills'], ['🎮', 'Fun'], ['💊', 'Health'], ['📦', 'Other'],
+  ['☕', 'Drinks'], ['🛒', 'Groceries'], ['✈️', 'Travel'], ['🎁', 'Gifts'], ['💅', 'Self-care']
+];
+// The order categories are shown in (numbers are positions in CATS, starting at 0). Safe to reorder.
+const CAT_ORDER = [0, 7, 8, 1, 2, 3, 4, 5, 11, 9, 10, 6];
+// Theme presets: [id, name, colour angle 0-359].
+const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 150], ['ocean', 'Ocean', 235], ['indigo', 'Indigo', 275]];
+const CURRENCIES = ['SGD', 'MYR', 'IDR', 'THB', 'PHP', 'VND', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'INR'];
+const DEFAULTS = { preset: 'grape', hue: 305, mode: 'auto', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
 const MAX_VALUE = 4096; // CloudStorage limit per item
 
+/* =====================================================================
+   Telegram + storage (same saved format as version 1)
+   ===================================================================== */
 const tg = window.Telegram && window.Telegram.WebApp;
 const supports = v => !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v));
-const useCloud = supports('6.9') && !!tg.initData;
-const $ = id => document.getElementById(id);
+const inTg = !!(tg && tg.initData);
+const useCloud = supports('6.9') && inTg;
 
-// ---------- storage ----------
 const cloud = (method, ...args) => new Promise((resolve, reject) =>
   tg.CloudStorage[method](...args, (err, res) => err ? reject(new Error(err)) : resolve(res)));
 
@@ -78,18 +263,22 @@ const store = useCloud ? {
   remove: async k => localStorage.removeItem(k)
 };
 
-// Each month is split into chunks: m202611_0, m202611_1, ...
+// Each month is split into chunks: m202611_0, m202611_1, ...   row = [id, cents, categoryIndex, day, note]
+const cache = new Map(); // 'YYYY-MM' -> rows
 const prefix = month => 'm' + month.replace('-', '') + '_';
-const monthKeys = async month => (await store.keys())
-  .filter(k => k.startsWith(prefix(month)))
-  .sort((a, b) => a.split('_')[1] - b.split('_')[1]);
+const chunkNo = k => Number(k.split('_')[1]);
+const keysOf = (keys, month) => keys.filter(k => k.startsWith(prefix(month))).sort((a, b) => chunkNo(a) - chunkNo(b));
 
-async function loadMonth(month) {
-  const keys = await monthKeys(month);
-  const values = await store.getMany(keys);
-  const byId = new Map(); // de-duplicates if an earlier save was interrupted
-  for (const k of keys) for (const row of JSON.parse(values[k] || '[]')) byId.set(row[0], row);
-  return [...byId.values()];
+async function readMonths(months) {
+  const keys = await store.keys();
+  const per = months.map(m => keysOf(keys, m));
+  const flat = per.flat();
+  const values = flat.length ? await store.getMany(flat) : {};
+  months.forEach((m, i) => {
+    const byId = new Map(); // de-duplicates if an earlier save was interrupted
+    for (const k of per[i]) for (const row of JSON.parse(values[k] || '[]')) byId.set(row[0], row);
+    cache.set(m, [...byId.values()]);
+  });
 }
 
 function toChunks(rows) {
@@ -107,22 +296,116 @@ function toChunks(rows) {
 }
 
 async function saveMonth(month, rows) {
-  const old = await monthKeys(month);
+  const old = keysOf(await store.keys(), month);
   const chunks = toChunks(rows);
   for (let i = 0; i < chunks.length; i++) await store.set(prefix(month) + i, chunks[i]);
-  for (const k of old) if (Number(k.split('_')[1]) >= chunks.length) await store.remove(k);
+  for (const k of old) if (chunkNo(k) >= chunks.length) await store.remove(k);
 }
 
-// ---------- app ----------
-// row = [id, cents, categoryIndex, day, note]
-const pad = n => String(n).padStart(2, '0');
-const now = new Date();
-const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-let month = today.slice(0, 7);
-let rows = [];
-let busy = true;
+// Always re-read the month right before changing it, so nothing saved elsewhere is overwritten.
+async function mutateMonth(month, change) {
+  await readMonths([month]);
+  const next = change(cache.get(month));
+  await saveMonth(month, next);
+  cache.set(month, next);
+}
 
-const money = cents => new Intl.NumberFormat('en-SG', { style: 'currency', currency: CURRENCY }).format(cents / 100);
+async function saveEdit(entry, target, row) {
+  const from = entry.date.slice(0, 7);
+  if (from === target) return mutateMonth(target, rows => rows.some(r => r[0] === row[0]) ? rows.map(r => r[0] === row[0] ? row : r) : [...rows, row]);
+  await mutateMonth(target, rows => [...rows.filter(r => r[0] !== row[0]), row]); // add to the new month first, then remove from the old
+  await mutateMonth(from, rows => rows.filter(r => r[0] !== row[0]));
+}
+
+// Storage actions run one at a time; failures are reported instead of being silently lost.
+let chain = Promise.resolve(), pending = 0;
+function op(action) {
+  pending++;
+  document.body.classList.add('busy');
+  const run = chain.then(action);
+  chain = run.catch(() => {});
+  return run.catch(e => {
+    cache.clear();
+    toast('Storage error: ' + (e && e.message || e) + '. Close and reopen the app.', true);
+  }).finally(() => { if (!--pending) document.body.classList.remove('busy'); });
+}
+
+async function entriesBetween(start, end) { // end is not included
+  const months = [];
+  for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d < end; d = addMonths(d, 1)) months.push(ym(d));
+  await op(async () => { const miss = months.filter(m => !cache.has(m)); if (miss.length) await readMonths(miss); });
+  const a = ymd(start), b = ymd(end), out = [];
+  for (const m of months) for (const r of cache.get(m) || []) {
+    const date = `${m}-${pad(r[3])}`;
+    if (date >= a && date < b) out.push({ id: r[0], cents: r[1], cat: r[2], date, note: r[4] || '' });
+  }
+  return out.sort((x, y) => y.date.localeCompare(x.date) || String(y.id).localeCompare(String(x.id)));
+}
+
+/* =====================================================================
+   Small helpers
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const k in props || {}) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k === 'style') Object.assign(n.style, v);
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'value' || k === 'hidden') n[k] = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  n.append(...kids.flat().filter(x => x != null && x !== false));
+  return n;
+}
+function s(tag, attrs, ...kids) { // SVG element
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs || {}) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+  n.append(...kids.flat().filter(x => x != null && x !== false));
+  return n;
+}
+const pad = n => String(n).padStart(2, '0');
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MO = MONTHS.map(m => m.slice(0, 3));
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const ym = d => ymd(d).slice(0, 7);
+const parseYmd = t => { const [y, m, d] = t.split('-').map(Number); return new Date(y, m - 1, d || 1); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
+const startOfWeek = d => addDays(d, -((d.getDay() - set.ws + 7) % 7));
+const dayCount = (a, b) => Math.round((b - a) / 864e5);
+const sum = list => list.reduce((t, e) => t + e.cents, 0);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const pct = (x, total) => { const p = total ? x / total * 100 : 0; return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; };
+const catE = i => (CATS[i] || ['❓'])[0];
+const catN = i => (CATS[i] || ['', 'Unknown'])[1];
+const ORDER = [...CAT_ORDER.filter(i => CATS[i]), ...CATS.keys()].filter((v, i, a) => a.indexOf(v) === i);
+const longDay = d => `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
+function dayLabel(date) {
+  const t = today();
+  if (date === ymd(t)) return 'Today';
+  if (date === ymd(addDays(t, -1))) return 'Yesterday';
+  const d = parseYmd(date);
+  return longDay(d) + (d.getFullYear() === t.getFullYear() ? '' : ' ' + d.getFullYear());
+}
+
+let fmtMoney, curSymbol;
+const fmtCompact = new Intl.NumberFormat('en-SG', { notation: 'compact', maximumFractionDigits: 1 });
+function setCurrency() {
+  try { fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: set.cur, currencyDisplay: 'narrowSymbol' }); } // RM, ¥, ₱ ...
+  catch {
+    try { fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: set.cur }); } // older phones: no short symbols
+    catch { set.cur = 'SGD'; fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD' }); }
+  }
+  curSymbol = (fmtMoney.formatToParts(0).find(p => p.type === 'currency') || {}).value || '$';
+  for (const n of document.querySelectorAll('.cur')) n.textContent = curSymbol;
+}
+const money = cents => fmtMoney.format(cents / 100);
 
 function parseCents(text) {
   const t = text.trim().replace(',', '.');
@@ -131,123 +414,672 @@ function parseCents(text) {
   return cents > 0 ? cents : null;
 }
 
-function el(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
+const haptic = kind => { try { if (supports('6.1')) kind ? tg.HapticFeedback.notificationOccurred(kind) : tg.HapticFeedback.selectionChanged(); } catch {} };
+
+let toastTimer;
+function toast(message, sticky) {
+  const t = $('toast');
+  t.textContent = message;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  if (!sticky) toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-function setBusy(value) {
-  busy = value;
-  for (const b of document.querySelectorAll('button')) b.disabled = value;
-}
-
-function render() {
-  const [y, m] = month.split('-').map(Number);
-  $('monthLabel').textContent = new Date(y, m - 1).toLocaleDateString('en-SG', { month: 'long', year: 'numeric' });
-  $('total').textContent = money(rows.reduce((s, r) => s + r[1], 0));
-
-  const sums = CATEGORIES.map((name, i) => [name, rows.filter(r => r[2] === i).reduce((s, r) => s + r[1], 0)])
-    .filter(x => x[1]).sort((a, b) => b[1] - a[1]);
-  $('summary').replaceChildren(...sums.flatMap(([name, sum]) => {
-    const line = el('div', undefined, 'row');
-    line.append(el('span', name), el('span', money(sum)));
-    const bar = el('div', undefined, 'bar');
-    bar.style.width = (sum / sums[0][1] * 100) + '%';
-    return [line, bar];
-  }));
-
-  const sorted = [...rows].sort((a, b) => b[3] - a[3]);
-  $('list').replaceChildren(...(sorted.length ? sorted.map(([id, cents, cat, day, note]) => {
-    const item = el('div', undefined, 'row item');
-    const info = el('div', undefined, 'grow');
-    info.append(el('div', CATEGORIES[cat]), el('div', `${day}/${m}${note ? ' · ' + note : ''}`, 'hint'));
-    const del = el('button', '✕');
-    del.type = 'button';
-    del.setAttribute('aria-label', 'Delete');
-    del.onclick = () => confirmDelete(id);
-    item.append(info, el('strong', money(cents)), del);
-    return item;
-  }) : [el('div', 'No expenses this month', 'hint')]));
-}
-
-// Run one storage action at a time and report failures.
-async function run(action) {
-  if (busy) return;
-  setBusy(true);
-  $('status').textContent = '';
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
   try {
-    await action();
-    render();
-    setBusy(false);
-  } catch (e) {
-    $('status').textContent = 'Storage error: ' + e.message + '. Close and reopen the app.';
-  }
+    const ta = h('textarea', { value: text, style: { position: 'fixed', opacity: 0 } });
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
 }
 
-async function show(newMonth) {
-  const loaded = await loadMonth(newMonth);
-  month = newMonth;
-  rows = loaded;
-}
-
-function shift(delta) {
-  const [y, m] = month.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta);
-  run(() => show(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`));
-}
-
-function confirmDelete(id) {
-  const go = ok => ok && run(async () => {
-    const next = (await loadMonth(month)).filter(r => r[0] !== id);
-    await saveMonth(month, next);
-    rows = next;
-  });
-  if (supports('6.2')) tg.showConfirm('Delete this expense?', go);
-  else go(confirm('Delete this expense?'));
-}
-
-$('form').onsubmit = e => {
-  e.preventDefault();
-  const cents = parseCents($('amount').value);
-  if (!cents) { $('status').textContent = 'Enter an amount like 12.50'; return; }
-  const date = $('date').value;
-  const target = date.slice(0, 7);
-  run(async () => {
-    const row = [Date.now().toString(36), cents, Number($('category').value), Number(date.slice(8)), $('note').value.trim()];
-    const next = [...await loadMonth(target), row];
-    await saveMonth(target, next);
-    month = target;
-    rows = next;
-    $('amount').value = $('note').value = '';
-    if (supports('6.1')) tg.HapticFeedback.notificationOccurred('success');
-  });
-};
-
-$('export').onclick = async () => {
-  const cell = s => {
-    if (/^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
-    return '"' + s.replace(/"/g, '""') + '"';
+function toCsv(entries) {
+  const cell = t => {
+    if (/^[=+\-@]/.test(t)) t = "'" + t; // stop spreadsheet formula injection
+    return '"' + t.replace(/"/g, '""') + '"';
   };
-  const csv = ['date,category,amount,note', ...rows.map(([, c, cat, day, note]) =>
-    [`${month}-${pad(day)}`, cell(CATEGORIES[cat]), (c / 100).toFixed(2), cell(note)].join(','))].join('\n');
+  return ['date,category,amount,note', ...[...entries].reverse().map(e =>
+    [e.date, cell(`${catE(e.cat)} ${catN(e.cat)}`), (e.cents / 100).toFixed(2), cell(e.note)].join(','))].join('\n');
+}
+
+// One-of-many switch. Returns the element; call .set(value) to change what is shown as chosen.
+function seg(options, value, onChange, label) {
+  const el = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
+  el.set = v => { for (const b of el.children) b.setAttribute('aria-checked', b.dataset.v === String(v)); };
+  for (const [v, text] of options) el.append(h('button', { type: 'button', role: 'radio', 'data-v': v, text, onclick: () => { el.set(v); haptic(); onChange(v); } }));
+  el.set(value);
+  return el;
+}
+
+/* =====================================================================
+   Settings + theme
+   ===================================================================== */
+const set = { ...DEFAULTS };
+function absorb(json) { // accept only known keys of the right type
   try {
-    await navigator.clipboard.writeText(csv);
-    $('status').textContent = 'CSV copied';
-  } catch {
-    $('status').textContent = 'Could not copy on this device';
+    const o = JSON.parse(json);
+    for (const k in DEFAULTS) if (typeof o[k] === typeof DEFAULTS[k]) set[k] = o[k];
+  } catch {}
+}
+function saveSettings() {
+  const json = JSON.stringify(set);
+  try { localStorage.setItem('settings', json); } catch {}
+  if (useCloud) op(() => store.set('settings', json));
+}
+
+// --- colour maths: build a whole palette from one colour angle, with readable contrast guaranteed ---
+const WHITE = [1, 1, 1], BLACK = [0, 0, 0];
+function oklch(L, C, H) { // -> linear RGB, chroma reduced until it fits the screen's range
+  for (let c = C; ; c -= 0.005) {
+    const a = Math.max(c, 0) * Math.cos(H * Math.PI / 180), b = Math.max(c, 0) * Math.sin(H * Math.PI / 180);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, t = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * t, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * t, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * t];
+    if (c <= 0 || rgb.every(v => v >= -0.0005 && v <= 1.0005)) return rgb.map(v => Math.min(1, Math.max(0, v)));
   }
+}
+const enc = v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055, dec = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+const toHex = lin => '#' + lin.map(v => Math.round(enc(v) * 255).toString(16).padStart(2, '0')).join('');
+const fromHex = hex => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  return m && [0, 2, 4].map(i => dec(parseInt(m[1].slice(i, i + 2), 16) / 255));
 };
+const lum = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+const mix = (a, b, t) => a.map((v, i) => dec(enc(v) + (enc(b[i]) - enc(v)) * t)); // blended the way the eye sees it
+function onWhite(C, H) { // strongest colour at this angle that white text still reads on (4.5:1)
+  for (let L = 0.62; ; L -= 0.01) { const c = oklch(L, C, H); if (L < 0.3 || contrast(WHITE, c) >= 4.5) return c; }
+}
 
-$('prev').onclick = () => shift(-1);
-$('next').onclick = () => shift(1);
-CATEGORIES.forEach((name, i) => $('category').add(new Option(name, i)));
-$('date').value = today;
-if (tg) { tg.ready(); tg.expand(); }
+function themeTokens(H, dark) {
+  const H2 = H >= 30 && H <= 110 ? H - 35 : H + 35; // second colour for the gradient card
+  const c = (L, C, hue = H) => oklch(L, C, hue);
+  return dark ? {
+    bg: c(.19, .02), card: c(.245, .025), soft: c(.3, .03), line: c(.36, .03), raise: c(.42, .045),
+    text: c(.96, .01), text2: c(.84, .02), hint: c(.71, .025),
+    accent: c(.78, .14), 'accent-ink': c(.2, .04), 'accent-soft': c(.35, .07),
+    'hero-a': c(.5, .19), 'hero-b': c(.46, .18, H2), 'hero-ink': WHITE,
+    danger: '#ff9a9a', shadow: '0 14px 34px -18px #000000aa'
+  } : {
+    bg: c(.965, .022), card: c(.995, .004), soft: c(.945, .028), line: c(.9, .025), raise: c(.995, .004),
+    text: c(.25, .035), text2: c(.44, .03), hint: c(.54, .03),
+    accent: onWhite(.21, H), 'accent-ink': WHITE, 'accent-soft': c(.93, .05),
+    'hero-a': onWhite(.21, H), 'hero-b': onWhite(.2, H2), 'hero-ink': WHITE,
+    danger: '#c93434', shadow: `0 14px 34px -18px ${toHex(c(.45, .1))}66`
+  };
+}
 
-busy = false;
-run(() => show(month));
+function telegramTokens(dark) { // follow the colours of the person's Telegram theme
+  const p = tg && tg.themeParams || {};
+  const card = fromHex(p.section_bg_color || p.bg_color), text = fromHex(p.text_color), accent = fromHex(p.button_color);
+  if (!card || !text || !accent) return themeTokens(240, dark);
+  const ink = fromHex(p.button_text_color) || WHITE;
+  return {
+    bg: fromHex(p.secondary_bg_color) || mix(card, text, .06), card, soft: mix(card, text, .07), line: mix(card, text, .14), raise: dark ? mix(card, text, .2) : card,
+    text, text2: mix(text, card, .25), hint: fromHex(p.hint_color) || mix(text, card, .45),
+    accent, 'accent-ink': ink, 'accent-soft': mix(card, accent, .2),
+    'hero-a': accent, 'hero-b': mix(accent, BLACK, .28), 'hero-ink': ink,
+    danger: p.destructive_text_color || (dark ? '#ff9a9a' : '#c93434'), shadow: dark ? '0 14px 34px -18px #000000aa' : '0 14px 34px -18px #00000033'
+  };
+}
+
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const follow = inTg ? tg.colorScheme === 'dark' : darkQuery.matches;
+  const dark = set.preset === 'telegram' && inTg ? follow : set.mode === 'dark' || (set.mode === 'auto' && follow);
+  const t = set.preset === 'telegram' ? telegramTokens(dark) : themeTokens(set.hue, dark);
+  const css = document.documentElement.style;
+  for (const k in t) css.setProperty('--' + k, typeof t[k] === 'string' ? t[k] : toHex(t[k]));
+  css.colorScheme = dark ? 'dark' : 'light';
+  try { // tint Telegram's own bars to match
+    const bg = toHex(t.bg);
+    if (supports('6.9')) { tg.setHeaderColor(bg); tg.setBackgroundColor(bg); }
+    if (supports('7.10')) tg.setBottomBarColor(bg);
+  } catch {}
+}
+
+/* =====================================================================
+   App state
+   ===================================================================== */
+const S = { tab: 'home', anchor: today(), hMonth: ym(today()), hQuery: '', hCat: -1 };
+const seq = { home: 0, ins: 0, his: 0 };
+
+/* =====================================================================
+   Add / edit form
+   ===================================================================== */
+function buildForm({ entry, onDone }) {
+  let cat = entry ? entry.cat : (CATS[set.lastCat] ? set.lastCat : 0);
+  const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: entry ? (entry.cents / 100).toFixed(2) : '' });
+  const note = h('input', { type: 'text', maxlength: 60, placeholder: 'Add a note (optional)', 'aria-label': 'Note', autocomplete: 'off', value: entry ? entry.note : '' });
+  const date = h('input', { type: 'date', 'aria-label': 'Date', required: true, value: entry ? entry.date : ymd(today()) });
+  const tiles = h('div', { class: 'tiles', role: 'radiogroup', 'aria-label': 'Category' });
+  const paintTiles = () => { for (const b of tiles.children) { const on = Number(b.dataset.i) === cat; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); } };
+  for (const i of ORDER) tiles.append(h('button', { type: 'button', class: 'tile', role: 'radio', 'data-i': i, onclick: () => { cat = i; paintTiles(); haptic(); } },
+    h('span', { class: 'e', text: catE(i), 'aria-hidden': 'true' }), h('span', { text: catN(i) })));
+  paintTiles();
+
+  const quick = [['Today', 0], ['Yesterday', -1]].map(([text, back]) =>
+    h('button', { type: 'button', class: 'btn', text, onclick: () => { date.value = ymd(addDays(today(), back)); paintQuick(); haptic(); } }));
+  const paintQuick = () => quick.forEach((b, i) => b.classList.toggle('on', date.value === ymd(addDays(today(), -i))));
+  date.addEventListener('change', paintQuick);
+  paintQuick();
+
+  return h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const cents = parseCents(amount.value);
+    if (!cents) { toast('Enter an amount like 12.50'); amount.focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) { toast('Pick a date'); return; }
+    if (!CATS[cat]) { toast('Pick a category'); return; }
+    const row = [entry ? entry.id : Date.now().toString(36), cents, cat, Number(date.value.slice(8)), note.value.trim()];
+    const target = date.value.slice(0, 7);
+    op(async () => {
+      if (entry) await saveEdit(entry, target, row);
+      else await mutateMonth(target, rows => [...rows, row]);
+      haptic('success');
+      toast(`${entry ? 'Saved' : 'Added'} ${catE(cat)} ${money(cents)}`);
+      if (!entry) {
+        amount.value = note.value = '';
+        if (set.lastCat !== cat) { set.lastCat = cat; saveSettings(); }
+      }
+      if (onDone) onDone();
+      refresh();
+    });
+  } },
+    h('div', { class: 'amount' }, h('span', { class: 'cur', text: curSymbol, 'aria-hidden': 'true' }), amount),
+    tiles, note,
+    h('div', { class: 'when' }, quick, date),
+    h('button', { class: 'btn primary', type: 'submit', text: entry ? 'Save changes' : 'Add expense' }));
+}
+
+function expenseRow(e, withDate) {
+  return h('button', { type: 'button', class: 'item', 'aria-label': `${catN(e.cat)}, ${money(e.cents)}, ${dayLabel(e.date)}. Edit`, onclick: () => openSheet(e) },
+    h('span', { class: 'ico', text: catE(e.cat), 'aria-hidden': 'true' }),
+    h('span', { class: 'grow' },
+      h('span', { class: 't', text: e.note || catN(e.cat) }),
+      h('span', { class: 'hint', text: [e.note ? catN(e.cat) : '', withDate ? dayLabel(e.date) : ''].filter(Boolean).join(' · ') || 'Tap to edit' })),
+    h('span', { class: 'amt', text: money(e.cents) }));
+}
+
+/* ---------- edit sheet ---------- */
+let lastFocus;
+function openSheet(entry) {
+  lastFocus = document.activeElement;
+  const close = h('button', { type: 'button', class: 'btn round', 'aria-label': 'Close', text: '✕', onclick: closeSheet });
+  $('sheet').replaceChildren(h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit expense' },
+    h('div', { class: 'row sheet-top' }, h('h2', { text: 'Edit expense' }), close),
+    buildForm({ entry, onDone: closeSheet }),
+    h('button', { type: 'button', class: 'btn danger', text: 'Delete this expense', onclick: () => {
+      const go = ok => ok && op(async () => {
+        await mutateMonth(entry.date.slice(0, 7), rows => rows.filter(r => r[0] !== entry.id));
+        closeSheet();
+        toast('Deleted');
+        refresh();
+      });
+      if (supports('6.2')) tg.showConfirm('Delete this expense?', go);
+      else go(confirm('Delete this expense?'));
+    } })));
+  $('sheet').hidden = false;
+  document.body.classList.add('modal');
+  close.focus();
+  try { if (supports('6.1')) tg.BackButton.show(); } catch {}
+}
+function closeSheet() {
+  if ($('sheet').hidden) return;
+  $('sheet').hidden = true;
+  $('sheet').replaceChildren();
+  document.body.classList.remove('modal');
+  try { if (supports('6.1')) tg.BackButton.hide(); } catch {}
+  if (lastFocus && lastFocus.isConnected) lastFocus.focus();
+}
+
+/* =====================================================================
+   Home
+   ===================================================================== */
+async function renderHome() {
+  const my = ++seq.home, t = today();
+  const mStart = new Date(t.getFullYear(), t.getMonth(), 1), mEnd = addMonths(mStart, 1);
+  $('homeHero').classList.add('loading');
+  const all = await entriesBetween(addMonths(mStart, -1), mEnd);
+  if (my !== seq.home) return;
+  const spent = sum(all.filter(e => e.date >= ymd(mStart)));
+  const wStart = startOfWeek(t), tStr = ymd(t);
+  const todaySum = sum(all.filter(e => e.date === tStr));
+  const weekSum = sum(all.filter(e => e.date >= ymd(wStart) && e.date < ymd(addDays(wStart, 7))));
+
+  const hero = h('div', { class: 'card hero' }, h('div', { class: 'lab', text: `${MONTHS[t.getMonth()]} spending` }), h('div', { class: 'big', text: money(spent) }));
+  if (set.budget > 0) {
+    const left = set.budget - spent, daysLeft = dayCount(t, mEnd);
+    hero.append(
+      h('div', { class: 'meter glass', role: 'progressbar', 'aria-label': 'Budget used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.min(100, Math.round(spent / set.budget * 100)) },
+        h('i', { style: { width: Math.min(100, spent / set.budget * 100) + '%' } })),
+      h('div', { class: 'lab', text: left >= 0
+        ? `${money(left)} left of ${money(set.budget)} · about ${money(left / daysLeft)} a day`
+        : `⚠️ Over your ${money(set.budget)} budget by ${money(-left)}` }));
+  } else {
+    hero.append(h('button', { type: 'button', class: 'pill glass', text: '🎯 Set a monthly budget', onclick: () => { switchTab('settings'); $('budgetInput').focus(); } }));
+  }
+  hero.append(h('div', { class: 'pills' },
+    h('span', { class: 'pill glass' }, 'Today ', h('b', { text: money(todaySum) })),
+    h('span', { class: 'pill glass' }, 'This week ', h('b', { text: money(weekSum) }))));
+  $('homeHero').replaceChildren(hero);
+  $('homeHero').classList.remove('loading');
+
+  $('homeRecent').replaceChildren(
+    h('div', { class: 'row' }, h('h2', { text: 'Latest', style: { margin: 0 } }),
+      all.length ? h('button', { type: 'button', class: 'btn small', text: 'See all', onclick: () => switchTab('history') }) : null),
+    ...(all.length ? all.slice(0, 5).map(e => expenseRow(e, true))
+      : [h('div', { class: 'empty' }, h('span', { class: 'e', text: '🌱', 'aria-hidden': 'true' }), 'Nothing yet. Add your first expense above.')]));
+}
+
+/* =====================================================================
+   Insights (week / month / year, four ways to look at it)
+   ===================================================================== */
+function rangeOf(type, a) {
+  const day = d => ({ key: ymd(d), long: longDay(d) });
+  if (type === 'week') {
+    const st = startOfWeek(a), last = addDays(st, 6);
+    return { start: st, end: addDays(st, 7), prev: addDays(st, -7),
+      label: (st.getMonth() === last.getMonth() ? st.getDate() : `${st.getDate()} ${MO[st.getMonth()]}`) + ` – ${last.getDate()} ${MO[last.getMonth()]} ${last.getFullYear()}`,
+      buckets: Array.from({ length: 7 }, (_, i) => { const d = addDays(st, i); return { ...day(d), tick: WD[d.getDay()] }; }) };
+  }
+  if (type === 'year') {
+    const y = a.getFullYear();
+    return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1), prev: new Date(y - 1, 0, 1), label: String(y),
+      buckets: MONTHS.map((m, i) => ({ key: `${y}-${pad(i + 1)}`, long: `${m} ${y}`, tick: m[0] })) };
+  }
+  const st = new Date(a.getFullYear(), a.getMonth(), 1), end = addMonths(st, 1);
+  return { start: st, end, prev: addMonths(st, -1), label: `${MONTHS[st.getMonth()]} ${st.getFullYear()}`,
+    buckets: Array.from({ length: dayCount(st, end) }, (_, i) => ({ ...day(addDays(st, i)), tick: i % 7 ? '' : String(i + 1) })) };
+}
+
+function buildInsightsControls() {
+  $('insControls').append(
+    S.periodSeg = seg([['week', 'Week'], ['month', 'Month'], ['year', 'Year']], set.period, v => {
+      const R = rangeOf(set.period, S.anchor), t = today();
+      S.anchor = t >= R.start && t < R.end ? t : R.start;
+      set.period = v; saveSettings(); renderInsights();
+    }, 'Period'),
+    h('div', { class: 'row nav' },
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Earlier', text: '‹', onclick: () => { S.anchor = rangeOf(set.period, S.anchor).prev; renderInsights(); } }),
+      h('strong', { id: 'insLabel' }),
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Later', text: '›', onclick: () => { S.anchor = rangeOf(set.period, S.anchor).end; renderInsights(); } })));
+}
+
+async function renderInsights() {
+  const my = ++seq.ins, type = set.period, t = today();
+  const R = rangeOf(type, S.anchor), P = rangeOf(type, R.prev);
+  $('insLabel').textContent = R.label;
+  $('insBody').classList.add('loading');
+  const cur = await entriesBetween(R.start, R.end), prevAll = await entriesBetween(P.start, P.end);
+  if (my !== seq.ins) return;
+
+  // Compare like with like: for a period still running, only the days so far.
+  const isNow = t >= R.start && t < R.end;
+  const soFarEnd = t < R.start ? R.start : isNow ? addDays(t, 1) : R.end;
+  const days = dayCount(R.start, soFarEnd);
+  const soFar = cur.filter(e => e.date < ymd(soFarEnd));
+  const prevEnd = isNow && addDays(P.start, days) < P.end ? addDays(P.start, days) : P.end;
+  const before = sum(prevAll.filter(e => e.date < ymd(prevEnd)));
+  const total = sum(cur);
+
+  const B = R.buckets.map(b => ({ ...b, value: 0 }));
+  const at = new Map(B.map((b, i) => [b.key, i]));
+  for (const e of cur) { const i = at.get(type === 'year' ? e.date.slice(0, 7) : e.date); if (i != null) B[i].value += e.cents; }
+  const byCat = new Map();
+  for (const e of cur) { const c = byCat.get(e.cat) || { i: e.cat, sum: 0, count: 0 }; c.sum += e.cents; c.count++; byCat.set(e.cat, c); }
+  const cats = [...byCat.values()].sort((a, b) => b.sum - a.sum);
+
+  const summary = h('div', { class: 'card' }, h('div', { class: 'hint', text: 'Total spent' }), h('div', { class: 'big', text: money(total) }));
+  if (before > 0 && days > 0) {
+    const d = (sum(soFar) - before) / before, n = Math.round(Math.abs(d) * 100);
+    summary.append(h('span', { class: 'delta', text: (n ? `${d > 0 ? '↑' : '↓'} ${n}% ${d > 0 ? 'more' : 'less'} than ` : '→ Same as ') + (isNow ? `this time last ${type}` : `the ${type} before`) }));
+  }
+  if (!isNow) summary.append(' ', h('button', { type: 'button', class: 'btn small', text: 'Back to now', onclick: () => { S.anchor = today(); renderInsights(); } }));
+
+  const body = [summary];
+  if (!cur.length) {
+    body.push(h('div', { class: 'card empty' }, h('span', { class: 'e', text: '🫧', 'aria-hidden': 'true' }), 'No spending recorded for this period.'));
+  } else {
+    const biggest = cur.reduce((m, e) => e.cents > m.cents ? e : m);
+    const quiet = days - new Set(soFar.map(e => e.date)).size;
+    const stat = (l, v, sub) => h('div', { class: 'stat' }, h('div', { class: 'l', text: l }), h('div', { class: 'v', text: v }), h('div', { class: 's', text: sub }));
+    summary.append(h('div', { class: 'stats' },
+      stat('Daily average', days ? money(sum(soFar) / days) : '–', days ? `over ${plural(days, 'day')}` : 'not started yet'),
+      stat('Expenses', String(cur.length), `in ${plural(cats.length, 'category').replace('categorys', 'categories')}`),
+      stat('Biggest', money(biggest.cents), `${catE(biggest.cat)} ${biggest.note || catN(biggest.cat)}`),
+      stat('No-spend days', days ? String(quiet) : '–', days ? `out of ${days}` : 'not started yet')));
+
+    const per = type === 'year' ? 'month' : 'day';
+    const titles = { bars: `Spending per ${per}`, cats: 'Where it went', trend: 'Running total', table: 'The numbers' };
+    const plot = h('div', { class: 'plot' });
+    body.push(h('div', { class: 'card' },
+      h('h2', { text: titles[set.chart] || titles.bars }),
+      seg([['bars', type === 'year' ? 'Monthly' : 'Daily'], ['cats', 'Category'], ['trend', 'Trend'], ['table', 'Table']], set.chart,
+        v => { set.chart = v; saveSettings(); renderInsights(); }, 'Chart type'),
+      plot));
+    $('insBody').style.minHeight = $('insBody').offsetHeight + 'px'; // hold the height so the page does not jump while redrawing
+    $('insBody').replaceChildren(...body); // the chart needs its real width, so it is drawn after it is on the page
+    const cut = isNow ? at.get(type === 'year' ? ym(t) : ymd(t)) : B.length - 1;
+    if (set.chart === 'cats') chartCats(plot, cats, total);
+    else if (set.chart === 'trend') chartTrend(plot, B, cut, type === 'month' ? set.budget : 0);
+    else if (set.chart === 'table') chartTable(plot, cats, total, B, per);
+    else chartBars(plot, B);
+  }
+  if (!cur.length) $('insBody').replaceChildren(...body);
+  $('insBody').style.minHeight = '';
+  $('insBody').classList.remove('loading');
+}
+
+/* ---------- charts (drawn by hand, no library) ---------- */
+function niceTicks(max) {
+  const raw = (max || 1) / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  const top = Math.max(step, Math.ceil(max / step - 1e-9) * step), values = [];
+  for (let v = 0; v <= top + step / 2; v += step) values.push(v);
+  return { top, step, values };
+}
+
+// Shared frame: gridlines, value labels on the left, bucket labels underneath.
+function plotFrame(host, B, maxCents) {
+  const W = Math.max(240, host.clientWidth), H = 200, left = 40, right = W - 6, topY = 14, base = H - 24;
+  const ticks = niceTicks(maxCents / 100), slot = (right - left) / B.length;
+  const y = cents => base - (cents / 100 / ticks.top) * (base - topY);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'group' });
+  for (const v of ticks.values) {
+    svg.append(s('line', { class: 'grid', x1: left, x2: right, y1: y(v * 100), y2: y(v * 100) }),
+      s('text', { x: left - 6, y: y(v * 100) + 3.5, 'text-anchor': 'end' },
+        ticks.top >= 10000 ? fmtCompact.format(v) : v.toLocaleString('en-SG', { maximumFractionDigits: ticks.step < 1 ? 2 : 0 })));
+  }
+  B.forEach((b, i) => { if (b.tick) svg.append(s('text', { x: left + slot * (i + .5), y: H - 6, 'text-anchor': 'middle' }, b.tick)); });
+  host.append(svg);
+  return { svg, W, left, right, topY, base, slot, x: i => left + slot * (i + .5), y };
+}
+
+function showTip(host, x, y, strong, sub) {
+  let tip = host.querySelector('.tip');
+  if (!tip) host.append(tip = h('div', { class: 'tip' }));
+  tip.replaceChildren(h('b', { text: strong }), sub);
+  tip.hidden = false;
+  const w = tip.offsetWidth / 2;
+  tip.style.left = Math.min(host.clientWidth - w, Math.max(w, x)) + 'px';
+  tip.style.top = Math.max(tip.offsetHeight, y - 8) + 'px';
+}
+function clearPlot(host) {
+  host.classList.remove('has-sel');
+  const tip = host.querySelector('.tip');
+  if (tip) tip.hidden = true;
+  for (const n of host.querySelectorAll('.cross, .probe')) n.setAttribute('visibility', 'hidden');
+}
+
+function chartBars(host, B) {
+  const f = plotFrame(host, B, Math.max(...B.map(b => b.value)));
+  const w = Math.min(24, Math.max(3, f.slot - 2));
+  const peak = B.reduce((best, b, i) => b.value > B[best].value ? i : best, 0); // the one keyboard stop; arrow keys reach the rest
+  const pick = i => {
+    host.classList.add('has-sel');
+    for (const p of host.querySelectorAll('.col')) p.classList.toggle('on', Number(p.dataset.i) === i);
+    showTip(host, f.x(i), B[i].value ? Math.min(f.y(B[i].value), f.base - 2) : f.base, money(B[i].value), B[i].long);
+  };
+  B.forEach((b, i) => { // rounded top, square at the baseline
+    if (!b.value) return;
+    const x = f.x(i) - w / 2, top = Math.min(f.y(b.value), f.base - 2), r = Math.min(4, w / 2, f.base - top);
+    f.svg.append(s('path', { class: 'col', 'data-i': i, d: `M${x},${f.base}V${top + r}Q${x},${top} ${x + r},${top}H${x + w - r}Q${x + w},${top} ${x + w},${top + r}V${f.base}Z` }));
+  });
+  B.forEach((b, i) => { // touch / hover / keyboard target is the whole column slot, not just the bar
+    const hit = s('rect', { class: 'hit', x: f.left + f.slot * i, y: f.topY, width: f.slot, height: f.base - f.topY + 20, tabindex: i === peak ? 0 : -1, role: 'img', 'aria-label': `${b.long}: ${money(b.value)}` });
+    hit.addEventListener('keydown', e => {
+      const to = e.key === 'ArrowLeft' ? hit.previousElementSibling : e.key === 'ArrowRight' ? hit.nextElementSibling : null;
+      if (to && to.classList.contains('hit')) { e.preventDefault(); to.focus(); }
+    });
+    hit.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') pick(i); });
+    hit.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearPlot(host); });
+    hit.addEventListener('click', () => pick(i));
+    hit.addEventListener('focus', () => pick(i));
+    hit.addEventListener('blur', () => clearPlot(host));
+    f.svg.append(hit);
+  });
+}
+
+function chartTrend(host, B, cut, budget) {
+  let run = 0;
+  const cum = B.map(b => run += b.value), last = Math.max(0, Math.min(cut == null ? B.length - 1 : cut, B.length - 1));
+  const f = plotFrame(host, B, Math.max(cum[last], budget || 0));
+  const pts = cum.slice(0, last + 1).map((v, i) => [f.x(i), f.y(v)]);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('');
+  if (budget) f.svg.append(s('line', { class: 'budget', x1: f.left, x2: f.right, y1: f.y(budget), y2: f.y(budget) }),
+    s('text', { class: 'lbl', x: f.left + 4, y: f.y(budget) - 5 }, `Budget ${money(budget)}`));
+  if (pts.length > 1) f.svg.append(s('path', { class: 'area', d: `${d}L${pts[last][0].toFixed(1)},${f.base}L${pts[0][0].toFixed(1)},${f.base}Z` }), s('path', { class: 'line', d }));
+  const [ex, ey] = pts[last], flip = ex > f.left + 90;
+  let ly = Math.max(f.topY + 2, ey - 9);
+  if (budget && Math.abs(ly - 4 - f.y(budget)) < 10) ly = f.y(budget) + 16; // keep the end label clear of the budget line
+  const cross = s('line', { class: 'cross', y1: f.topY, y2: f.base, visibility: 'hidden' });
+  const probe = s('circle', { class: 'dot probe', r: 4.5, visibility: 'hidden' });
+  f.svg.append(cross, s('circle', { class: 'dot', cx: ex, cy: ey, r: 4.5 }),
+    s('text', { class: 'lbl', x: ex + (flip ? -9 : 9), y: ly, 'text-anchor': flip ? 'end' : 'start' }, money(cum[last])), probe);
+
+  let cur = last;
+  const pick = i => {
+    cur = Math.max(0, Math.min(last, i));
+    const [x, y] = pts[cur];
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    probe.setAttribute('cx', x); probe.setAttribute('cy', y); probe.setAttribute('visibility', 'visible');
+    showTip(host, x, y, money(cum[cur]), `by ${B[cur].long} (+${money(B[cur].value)})`);
+  };
+  const follow = e => pick(Math.round((e.clientX - host.getBoundingClientRect().left - f.left) / f.slot - .5));
+  const hit = s('rect', { class: 'hit', x: f.left, y: f.topY, width: f.right - f.left, height: f.base - f.topY + 20, tabindex: 0, role: 'img',
+    'aria-label': `Running total, ${money(cum[last])} by ${B[last].long}. Use the left and right arrow keys to read each point.` });
+  hit.addEventListener('pointermove', follow);
+  hit.addEventListener('pointerdown', follow);
+  hit.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearPlot(host); });
+  hit.addEventListener('focus', () => pick(cur));
+  hit.addEventListener('blur', () => clearPlot(host));
+  hit.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); pick(cur + (e.key === 'ArrowLeft' ? -1 : 1)); } });
+  f.svg.append(hit);
+}
+
+function chartCats(host, cats, total) { // ranked bars: one colour, longest first, so sizes compare at a glance
+  host.append(...cats.map(c => h('div', { class: 'catrow' },
+    h('span', { class: 'ico', text: catE(c.i), 'aria-hidden': 'true' }),
+    h('div', { class: 'grow' },
+      h('div', { class: 'row' }, h('strong', { text: catN(c.i) }), h('span', { class: 'amt', text: money(c.sum) })),
+      h('div', { class: 'hbar' }, h('i', { style: { width: Math.max(1.5, c.sum / cats[0].sum * 100) + '%' } })),
+      h('div', { class: 'hint', text: `${pct(c.sum, total)} of spending · ${plural(c.count, 'expense')}` })))));
+}
+
+function chartTable(host, cats, total, B, per) {
+  const th = (text, num) => h('th', { scope: 'col', class: num ? 'n' : null, text });
+  const td = (text, num) => h('td', { class: num ? 'n' : null, text });
+  host.append(
+    h('table', null, h('caption', { text: 'By category' }),
+      h('thead', null, h('tr', null, th('Category'), th('Count', 1), th('Amount', 1), th('Share', 1))),
+      h('tbody', null, cats.map(c => h('tr', null, td(`${catE(c.i)} ${catN(c.i)}`), td(String(c.count), 1), td(money(c.sum), 1), td(pct(c.sum, total), 1)))),
+      h('tfoot', null, h('tr', null, td('Total'), td(String(cats.reduce((n, c) => n + c.count, 0)), 1), td(money(total), 1), td('100%', 1)))),
+    h('table', null, h('caption', { text: `By ${per} (${per}s with spending)` }),
+      h('thead', null, h('tr', null, th(per === 'day' ? 'Day' : 'Month'), th('Amount', 1), th('Share', 1))),
+      h('tbody', null, B.filter(b => b.value).map(b => h('tr', null, td(b.long), td(money(b.value), 1), td(pct(b.value, total), 1))))));
+}
+
+/* =====================================================================
+   History
+   ===================================================================== */
+function buildHistoryControls() {
+  const move = n => { S.hMonth = ym(addMonths(parseYmd(S.hMonth + '-01'), n)); S.hCat = -1; renderHistory(); };
+  $('hisControls').append(
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Previous month', text: '‹', onclick: () => move(-1) }),
+      h('strong', { id: 'hisLabel', style: { flex: 1, textAlign: 'center' } }),
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Next month', text: '›', onclick: () => move(1) })),
+    h('input', { type: 'search', placeholder: '🔎 Search notes and categories', 'aria-label': 'Search', autocomplete: 'off', style: { marginTop: '10px' },
+      oninput: e => { S.hQuery = e.target.value.trim().toLowerCase(); renderHistory(); } }),
+    h('div', { class: 'chips', id: 'hisChips', role: 'group', 'aria-label': 'Filter by category' }));
+}
+
+async function renderHistory() {
+  const my = ++seq.his, start = parseYmd(S.hMonth + '-01');
+  $('hisLabel').textContent = `${MONTHS[start.getMonth()]} ${start.getFullYear()}`;
+  $('hisBody').classList.add('loading');
+  const all = await entriesBetween(start, addMonths(start, 1));
+  if (my !== seq.his) return;
+
+  const used = ORDER.filter(i => all.some(e => e.cat === i));
+  if (!used.includes(S.hCat)) S.hCat = -1;
+  const chip = (i, text) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(S.hCat === i), text, onclick: () => { S.hCat = i; haptic(); renderHistory(); } });
+  $('hisChips').replaceChildren(...(used.length > 1 ? [chip(-1, 'All'), ...used.map(i => chip(i, `${catE(i)} ${catN(i)}`))] : []));
+
+  const shown = all.filter(e => (S.hCat < 0 || e.cat === S.hCat) && (!S.hQuery || (e.note + ' ' + catN(e.cat)).toLowerCase().includes(S.hQuery)));
+  const out = [];
+  for (const date of [...new Set(shown.map(e => e.date))]) {
+    const list = shown.filter(e => e.date === date);
+    out.push(h('div', { class: 'day' }, h('span', { text: dayLabel(date) }), h('span', { class: 'amt', text: money(sum(list)) })), ...list.map(e => expenseRow(e)));
+  }
+  if (!shown.length) out.push(h('div', { class: 'empty' }, h('span', { class: 'e', text: all.length ? '🔍' : '🌱', 'aria-hidden': 'true' }),
+    all.length ? 'Nothing matches that search.' : 'No expenses this month.'));
+  if (all.length) out.push(
+    h('div', { class: 'hint', style: { margin: '14px 0 10px', textAlign: 'center' }, text: `${plural(shown.length, 'expense')} · ${money(sum(shown))}` }),
+    h('button', { type: 'button', class: 'btn wide', text: 'Copy month as CSV', onclick: async () => toast(await copyText(toCsv(all)) ? 'CSV copied' : 'Could not copy on this device') }));
+  $('hisBody').replaceChildren(...out);
+  $('hisBody').classList.remove('loading');
+}
+
+/* =====================================================================
+   Settings
+   ===================================================================== */
+let paintSettings = () => {};
+function buildSettings() {
+  const themeChanged = save => { applyTheme(); paintSettings(); if (save) saveSettings(); };
+  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Theme colour' });
+  const swatch = (id, name, background, glyph) => swatches.append(h('button', { type: 'button', class: 'sw', role: 'radio', 'data-id': id, onclick: () => {
+    const p = PRESETS.find(x => x[0] === id);
+    set.preset = id;
+    if (p) set.hue = p[2];
+    haptic(); themeChanged(true);
+  } }, h('span', { class: 'dot', style: { background }, text: glyph || '', 'aria-hidden': 'true' }), h('span', { text: name })));
+  for (const [id, name, hue] of PRESETS) { const t = themeTokens(hue, false); swatch(id, name, `linear-gradient(135deg, ${toHex(t['hero-a'])}, ${toHex(t['hero-b'])})`); }
+  swatch('telegram', 'Telegram', 'linear-gradient(135deg, #37aee2, #1e88c8)', '✈️');
+
+  const stops = Array.from({ length: 13 }, (_, i) => toHex(onWhite(.21, i * 30))).join(', ');
+  const hue = h('input', { type: 'range', min: 0, max: 359, step: 1, 'aria-label': 'Custom colour', style: { background: `linear-gradient(90deg, ${stops})` },
+    oninput: () => { set.preset = 'custom'; set.hue = Number(hue.value); themeChanged(false); }, onchange: () => saveSettings() });
+  const mode = seg([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], set.mode, v => { set.mode = v; themeChanged(true); }, 'Light or dark');
+  const modeRow = h('div', null, h('label', { class: 'field', text: 'Light or dark' }), mode);
+
+  const budget = h('input', { id: 'budgetInput', type: 'text', inputmode: 'decimal', placeholder: 'No budget', 'aria-label': 'Monthly budget', autocomplete: 'off',
+    onchange: () => {
+      const cents = budget.value.trim() ? parseCents(budget.value) : 0;
+      if (cents == null) { toast('Enter a budget like 800'); return; }
+      set.budget = cents; saveSettings();
+      toast(cents ? `Budget set to ${money(cents)} a month` : 'Budget removed');
+    } });
+  const currency = h('select', { 'aria-label': 'Currency', onchange: () => { set.cur = currency.value; setCurrency(); saveSettings(); } },
+    CURRENCIES.map(c => h('option', { value: c, text: c })));
+  const week = seg([['1', 'Monday'], ['0', 'Sunday']], set.ws, v => { set.ws = Number(v); saveSettings(); }, 'Week starts on');
+
+  let ready = null; // CSV text prepared but not yet copied
+  const copyAll = h('button', { type: 'button', class: 'btn wide', text: 'Copy everything as CSV', onclick: async () => {
+    const finish = async () => {
+      const ok = await copyText(ready.csv);
+      if (ok) { toast(`Copied ${plural(ready.count, 'expense')}`); ready = null; copyAll.textContent = 'Copy everything as CSV'; }
+      return ok;
+    };
+    if (ready) { if (!await finish()) toast('Could not copy on this device'); return; }
+    op(async () => {
+      const months = [...new Set((await store.keys()).filter(k => /^m\d{6}_\d+$/.test(k)).map(k => `${k.slice(1, 5)}-${k.slice(5, 7)}`))].sort();
+      if (!months.length) { toast('Nothing to copy yet'); return; }
+      await readMonths(months);
+      const all = entriesFromCache(months);
+      ready = { csv: toCsv(all), count: all.length };
+      if (!await finish()) copyAll.textContent = `Ready: tap again to copy ${plural(all.length, 'expense')}`; // some phones only copy right after a tap
+    });
+  } });
+
+  paintSettings = () => {
+    for (const b of swatches.children) b.setAttribute('aria-checked', b.dataset.id === set.preset);
+    hue.value = set.hue;
+    mode.set(set.mode);
+    modeRow.hidden = set.preset === 'telegram' && inTg;
+    budget.value = set.budget ? (set.budget / 100).toFixed(2).replace(/\.00$/, '') : '';
+    currency.value = set.cur;
+    week.set(set.ws);
+  };
+
+  $('tab-settings').append(
+    h('div', { class: 'card' }, h('h2', { text: '🎨 Theme' }), swatches,
+      h('label', { class: 'field', text: 'Or mix your own colour' }), hue, modeRow),
+    h('div', { class: 'card' }, h('h2', { text: '🎯 Monthly budget' }),
+      h('div', { class: 'amount', style: { marginBottom: '6px' } }, h('span', { class: 'cur', text: curSymbol, 'aria-hidden': 'true' }), budget),
+      h('div', { class: 'hint', text: 'Shows how much is left on the home screen. Leave empty for no budget.' })),
+    h('div', { class: 'card' }, h('h2', { text: '⚙️ Preferences' }),
+      h('label', { class: 'field', text: 'Currency', style: { marginTop: 0 } }), currency,
+      h('label', { class: 'field', text: 'Week starts on' }), week),
+    h('div', { class: 'card' }, h('h2', { text: '📦 Your data' }),
+      h('div', { class: 'hint', style: { marginBottom: '10px' }, text: useCloud
+        ? 'Saved in your own Telegram cloud storage, so it follows you across your devices.'
+        : 'Opened outside Telegram: saved in this browser only.' }),
+      copyAll));
+  paintSettings();
+}
+function entriesFromCache(months) {
+  const out = [];
+  for (const m of months) for (const r of cache.get(m) || []) out.push({ id: r[0], cents: r[1], cat: r[2], date: `${m}-${pad(r[3])}`, note: r[4] || '' });
+  return out.sort((x, y) => y.date.localeCompare(x.date) || String(y.id).localeCompare(String(x.id)));
+}
+
+/* =====================================================================
+   Tabs + start-up
+   ===================================================================== */
+const TABS = [['home', '🏠', 'Home'], ['insights', '📊', 'Insights'], ['history', '🧾', 'History'], ['settings', '⚙️', 'Settings']];
+function refresh() {
+  if (S.tab === 'home') renderHome();
+  else if (S.tab === 'insights') renderInsights();
+  else if (S.tab === 'history') renderHistory();
+}
+function switchTab(name) {
+  S.tab = name;
+  for (const [id] of TABS) $('tab-' + id).hidden = id !== name;
+  for (const b of $('nav').children) b.setAttribute('aria-selected', b.dataset.tab === name);
+  window.scrollTo(0, 0);
+  refresh();
+}
+
+try { absorb(localStorage.getItem('settings')); } catch {} // instant start with the last-used look
+setCurrency();
+applyTheme();
+for (const [id, emoji, name] of TABS) $('nav').append(h('button', { type: 'button', role: 'tab', 'data-tab': id, 'aria-controls': 'tab-' + id, onclick: () => { haptic(); switchTab(id); } },
+  h('span', { class: 'e', text: emoji, 'aria-hidden': 'true' }), h('span', { text: name })));
+$('homeForm').append(buildForm({}));
+buildInsightsControls();
+buildHistoryControls();
+buildSettings();
+
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.plot')) document.querySelectorAll('.plot').forEach(clearPlot); });
+// Hide the bottom bar while the keyboard is open so it does not cover the form.
+document.addEventListener('focusin', e => { if (e.target.matches('input:not([type=range]):not([type=date]), textarea')) document.body.classList.add('kb'); });
+document.addEventListener('focusout', () => document.body.classList.remove('kb'));
+let resizeTimer, lastWidth = window.innerWidth;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (window.innerWidth !== lastWidth) { lastWidth = window.innerWidth; if (S.tab === 'insights') renderInsights(); } }, 150); });
+let hiddenAt = 0; // coming back after a while: re-read, in case something was added on another device
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 30000) { cache.clear(); refresh(); } });
+try { darkQuery.addEventListener('change', applyTheme); } catch { try { darkQuery.addListener(applyTheme); } catch {} }
+if (tg) {
+  try { tg.ready(); tg.expand(); tg.onEvent('themeChanged', applyTheme); if (supports('6.1')) tg.BackButton.onClick(closeSheet); } catch {}
+}
+
+(async () => {
+  if (useCloud) await op(async () => { // settings follow the person across devices
+    const saved = (await store.getMany(['settings'])).settings;
+    if (saved) { absorb(saved); try { localStorage.setItem('settings', saved); } catch {} }
+  });
+  setCurrency();
+  applyTheme();
+  paintSettings();
+  S.periodSeg.set(set.period);
+  switchTab('home');
+})();
 </script>
 </body>
 </html>
