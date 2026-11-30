@@ -173,6 +173,16 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
   input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
 
+  /* ---------- trips ---------- */
+  .who { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+  .who .amt.plus { color: var(--accent); }
+  .who .amt.minus { color: var(--danger); }
+  .who input { flex: none; width: 118px; min-height: 42px; padding: 8px 12px; text-align: right; }
+  .wrapchips { flex-wrap: wrap; overflow: visible; margin-top: 0; }
+  .linkbox { padding: 10px 12px; border-radius: 14px; background: var(--soft); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 10px; user-select: all; -webkit-user-select: all; }
+  .sub { font-size: 13px; font-weight: 800; color: var(--text2); margin: 14px 0 4px; }
+  .stack > * + * { margin-top: 8px; }
+
   /* ---------- bottom bar, sheet, toast ---------- */
   #nav { position: fixed; z-index: 10; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     width: min(calc(100% - 24px), 496px); display: flex; gap: 4px; padding: 6px; border-radius: 28px; background: var(--card);
@@ -221,6 +231,7 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
     <div class="card" id="hisControls"></div>
     <div class="card" id="hisBody"></div>
   </section>
+  <section class="tab" id="tab-trips" role="tabpanel" aria-label="Trips" hidden></section>
   <section class="tab" id="tab-settings" role="tabpanel" aria-label="Settings" hidden></section>
 </main>
 <nav id="nav" role="tablist" aria-label="Sections"></nav>
@@ -245,6 +256,11 @@ const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Co
 const CURRENCIES = ['SGD', 'MYR', 'IDR', 'THB', 'PHP', 'VND', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'INR'];
 const DEFAULTS = { preset: 'matcha', hue: 135, look: 'light', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
 const MAX_VALUE = 4096; // CloudStorage limit per item
+// Trips (shared costs with friends) need the Kaya trips server. Put its address here to switch the Trips tab on,
+// e.g. 'https://kayabudgetbot.your-name.workers.dev'. Leave empty and the app works as before, with no Trips tab.
+// Only trips are sent to that server. Personal expenses stay in each person's own Telegram storage.
+const API_URL = 'https://kayabudgetbot.audreygxy.workers.dev';
+const BOT_NAME = 'kayabudgetbot'; // used to build trip invite links
 
 /* =====================================================================
    Telegram + storage (same saved format as version 1)
@@ -641,6 +657,7 @@ function expenseRow(e, withDate) {
 /* ---------- edit sheet ---------- */
 let lastFocus;
 function openSheet(entry) {
+  if (syncCfg[tripOfRow(entry.id)]) return tripRowSheet(entry, tripOfRow(entry.id)); // a copy of a trip expense: changed in the trip, not here
   lastFocus = document.activeElement;
   const close = h('button', { type: 'button', class: 'btn round', 'aria-label': 'Close', text: '✕', onclick: closeSheet });
   $('sheet').replaceChildren(h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit expense' },
@@ -1137,13 +1154,511 @@ function entriesFromCache(months) {
 }
 
 /* =====================================================================
+   Trips: shared costs with friends. The only part of the app that talks to a server.
+   ===================================================================== */
+const tripsOn = !!API_URL && inTg;
+const T = { list: null, id: null, data: null, join: null }; // id = the open trip; data = its contents; join = shown instead when not a member yet
+
+async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch(API_URL.replace(/\/+$/, '') + path, {
+      method,
+      headers: { Authorization: 'tma ' + tg.initData, ...(body ? { 'Content-Type': 'application/json' } : {}) }, // Telegram's signed launch data proves who this is
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch { throw new Error('no connection. Check your internet and try again'); }
+  const reply = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(reply.error || 'the server replied ' + res.status), { status: res.status });
+  return reply;
+}
+// Runs one trips action; shows what went wrong instead of failing silently. Resolves to true when it worked.
+function tripOp(action) {
+  pending++;
+  document.body.classList.add('busy');
+  return action().then(() => true, e => { toast('Trips: ' + (e && e.message || e), true); return false; })
+    .finally(() => { if (!--pending) document.body.classList.remove('busy'); });
+}
+
+const tripFmts = new Map(); // each trip has its own currency
+function tripFmt(cur) {
+  if (!tripFmts.has(cur)) {
+    let f;
+    try { f = new Intl.NumberFormat('en-SG', { style: 'currency', currency: cur, currencyDisplay: 'narrowSymbol' }); }
+    catch { try { f = new Intl.NumberFormat('en-SG', { style: 'currency', currency: cur }); } catch { f = fmtMoney; } }
+    tripFmts.set(cur, f);
+  }
+  return tripFmts.get(cur);
+}
+const people = n => `${n} ${n === 1 ? 'person' : 'people'}`;
+const confirmThen = (question, go) => { if (supports('6.2')) tg.showConfirm(question, ok => ok && go()); else if (confirm(question)) go(); };
+
+// Who is up and who is down, and the fewest payments that settle everything.
+function tripMath(d) {
+  const bal = new Map(d.members.map(m => [m.mid, 0]));
+  let spent = 0;
+  for (const it of d.items) {
+    bal.set(it.paid_by, (bal.get(it.paid_by) || 0) + it.cents);
+    for (const mid in it.shares) bal.set(Number(mid), (bal.get(Number(mid)) || 0) - it.shares[mid]);
+    if (it.kind !== 'pay') spent += it.cents;
+  }
+  const owes = [...bal].filter(([, v]) => v < 0).map(([mid, v]) => ({ mid, v: -v })).sort((a, b) => b.v - a.v);
+  const gets = [...bal].filter(([, v]) => v > 0).map(([mid, v]) => ({ mid, v })).sort((a, b) => b.v - a.v);
+  const pays = [];
+  for (let i = 0, j = 0; i < owes.length && j < gets.length;) {
+    const cents = Math.min(owes[i].v, gets[j].v);
+    pays.push({ from: owes[i].mid, to: gets[j].mid, cents });
+    if (!(owes[i].v -= cents)) i++;
+    if (!(gets[j].v -= cents)) j++;
+  }
+  return { bal, spent, pays };
+}
+function splitEvenly(cents, mids) { // leftover cents go to the first people, so it always adds up
+  const base = Math.floor(cents / mids.length), extra = cents - base * mids.length;
+  return Object.fromEntries(mids.map((mid, i) => [mid, base + (i < extra ? 1 : 0)]));
+}
+
+/* ---------- copying my share of a trip into my own expenses (each person switches it on per trip) ---------- */
+// Kept only in the person's own storage, never sent to the server:  { tripId: { rate, cat, cur, name, months } }
+//   rate = how many of the trip's currency make 1 of my own currency (1 when they are the same)
+//   cur = my own currency when the rate was set;  months = where my copies currently sit
+const syncCfg = {};
+function absorbSync(json) {
+  let o;
+  try { o = JSON.parse(json); } catch { return; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+  for (const k in syncCfg) delete syncCfg[k];
+  for (const id in o) {
+    const c = o[id];
+    if (/^[a-z0-9]{14}$/.test(id) && c && c.rate > 0 && Number.isInteger(c.cat) && typeof c.cur === 'string')
+      syncCfg[id] = { rate: c.rate, cat: c.cat, cur: c.cur, name: String(c.name || 'a trip'), months: Array.isArray(c.months) ? c.months.filter(m => /^\d{4}-\d{2}$/.test(m)) : [] };
+  }
+}
+async function writeSync() {
+  const json = JSON.stringify(syncCfg);
+  try { localStorage.setItem('tripsync', json); } catch {}
+  if (useCloud) await store.set('tripsync', json);
+}
+// A copy's id carries the trip and the trip expense it mirrors, so it is updated in place and never doubled.
+const tripRowId = (tripId, itemId) => `~${tripId}~${itemId}`;
+const tripOfRow = id => { const m = /^~([a-z0-9]{14})~/.exec(String(id)); return m ? m[1] : ''; };
+
+// Makes my own expenses match my share of this trip. Run inside op(). Resolves to true when something changed.
+async function syncTrip(d) {
+  const id = d.trip.id, cfg = syncCfg[id];
+  if (!cfg || cfg.cur !== set.cur) return false; // my currency changed since the rate was set: wait until it is set again
+  const want = new Map(); // month -> rows
+  for (const it of d.items) {
+    const share = it.kind === 'expense' ? it.shares[d.me] || 0 : 0; // pay-backs between friends are not spending
+    if (!share) continue;
+    const month = it.day.slice(0, 7);
+    const row = [tripRowId(id, it.id), Math.max(1, Math.round(share / cfg.rate)), cfg.cat, Number(it.day.slice(8)), (it.note ? `${d.trip.name}: ${it.note}` : d.trip.name).slice(0, 60)];
+    want.set(month, [...(want.get(month) || []), row]);
+  }
+  const months = [...new Set([...cfg.months, ...want.keys()])];
+  const sorted = rows => JSON.stringify([...rows].sort((a, b) => a[0] < b[0] ? -1 : 1));
+  let changed = false;
+  if (months.length) await readMonths(months);
+  for (const m of months) {
+    const now = cache.get(m) || [], wanted = want.get(m) || [];
+    if (sorted(now.filter(r => tripOfRow(r[0]) === id)) === sorted(wanted)) continue; // already right: no write
+    const next = [...now.filter(r => tripOfRow(r[0]) !== id), ...wanted];
+    await saveMonth(m, next);
+    cache.set(m, next);
+    changed = true;
+  }
+  const keep = [...want.keys()].sort();
+  if (JSON.stringify(keep) !== JSON.stringify(cfg.months)) { cfg.months = keep; await writeSync(); }
+  return changed;
+}
+// Switching off: take my copies out again. Run inside op().
+async function dropCopies(tripId) {
+  const cfg = syncCfg[tripId];
+  if (!cfg) return;
+  if (cfg.months.length) await readMonths(cfg.months);
+  for (const m of cfg.months) {
+    const now = cache.get(m) || [], next = now.filter(r => tripOfRow(r[0]) !== tripId);
+    if (next.length !== now.length) { await saveMonth(m, next); cache.set(m, next); }
+  }
+  delete syncCfg[tripId];
+  await writeSync();
+}
+// On opening the app: bring every switched-on trip up to date, quietly. A trip that is gone stops being copied; what was copied stays as ordinary expenses.
+let syncingAll = false;
+async function syncAllTrips() {
+  if (syncingAll || !tripsOn) return;
+  syncingAll = true;
+  let changed = false;
+  try {
+    for (const id of Object.keys(syncCfg)) {
+      let d = null, gone = false;
+      try { d = await api('GET', '/api/trips/' + id); gone = !!d.join; } catch (e) { gone = e.status === 404; d = null; } // offline: try again next time
+      if (gone) { delete syncCfg[id]; await op(writeSync); changed = true; }
+      else if (d) changed = (await op(() => syncTrip(d))) || changed;
+    }
+  } finally { syncingAll = false; }
+  if (changed && S.tab !== 'trips') refresh();
+}
+
+// Today's market rate from a free public feed: how many `to` for 1 `from`. Only the two currency codes are sent. null when it cannot be found.
+async function fetchRate(from, to) {
+  const get = async url => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 6000);
+    try { const r = await fetch(url, { signal: stop.signal }); return r.ok ? await r.json() : null; } catch { return null; } finally { clearTimeout(timer); }
+  };
+  const a = await get(`https://open.er-api.com/v6/latest/${from}`);
+  let rate = a && a.rates && a.rates[to];
+  if (!(rate > 0)) { // second source, in case the first is down
+    const b = await get(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${from.toLowerCase()}.json`);
+    rate = b && b[from.toLowerCase()] && b[from.toLowerCase()][to.toLowerCase()];
+  }
+  return rate > 0 ? Number(Number(rate).toPrecision(6)) : null;
+}
+
+function syncCard(d) {
+  const id = d.trip.id, cfg = syncCfg[id], foreign = d.trip.cur !== set.cur;
+  return h('div', { class: 'card' }, h('h2', { text: '🔁 My own expenses' }),
+    cfg ? [
+      h('div', { class: 'hint', text: cfg.cur !== set.cur ? '⚠️ Your own currency changed since this was set up, so copying is paused. Tap Change to set the rate again.'
+        : `On: your share of this trip is copied into your own expenses under ${catE(cfg.cat)} ${catN(cfg.cat)}${foreign ? `, at 1 ${set.cur} = ${cfg.rate} ${d.trip.cur}` : ''}.` }),
+      h('div', { class: 'catbtns' },
+        h('button', { type: 'button', class: 'btn', text: 'Change', onclick: () => syncSheet(d) }),
+        h('button', { type: 'button', class: 'btn', text: 'Switch off', onclick: () => confirmThen('Take this trip out of your own expenses again?', () =>
+          op(() => dropCopies(id)).then(() => { toast('Switched off'); paintTrips(); })) }))
+    ] : [
+      h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Copy your share of this trip into your own expenses, so it counts in your budget and insights. Only you see your own expenses.' }),
+      h('button', { type: 'button', class: 'btn wide', text: 'Add my share to my own expenses', onclick: () => syncSheet(d) })
+    ]);
+}
+function syncSheet(d) {
+  const id = d.trip.id, old = syncCfg[id], foreign = d.trip.cur !== set.cur;
+  const live = liveCats(), travel = live.find(i => catN(i).toLowerCase() === 'travel');
+  const cat = h('select', { 'aria-label': 'Category' }, live.map(i => h('option', { value: i, text: `${catE(i)} ${catN(i)}` })));
+  cat.value = old && live.includes(old.cat) ? old.cat : travel != null ? travel : live[0];
+  const rate = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'e.g. 115.2', 'aria-label': `How many ${d.trip.cur} for 1 ${set.cur}`, autocomplete: 'off',
+    value: old && old.cur === set.cur && foreign ? String(old.rate) : '' });
+  const info = h('div', { class: 'hint', style: { margin: '6px 0 8px' }, role: 'status', text: 'Use the rate you actually got, or today\'s market rate.' });
+  const lookUp = async typedOver => {
+    info.textContent = 'Looking up today\'s market rate…';
+    const found = await fetchRate(set.cur, d.trip.cur);
+    if (!rate.isConnected) return; // sheet was closed meanwhile
+    if (!found) info.textContent = 'Could not look up the rate right now. Type it in yourself.';
+    else if (typedOver || !rate.value.trim()) { rate.value = String(found); info.textContent = 'Today\'s market rate is filled in. Type over it with the rate you actually got, if you like.'; }
+    else info.textContent = `Today's market rate is ${found}.`; // they started typing: leave their number alone
+  };
+  sheet('My own expenses', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const value = foreign ? Number(rate.value.trim().replace(',', '.')) : 1;
+    if (!(value > 0) || !isFinite(value)) { toast('Enter the rate as a number, like 115.2'); rate.focus(); return; }
+    const next = { rate: value, cat: Number(cat.value), cur: set.cur, name: d.trip.name, months: old ? old.months : [] };
+    if (JSON.stringify({ ...syncCfg, [id]: next }).length > MAX_VALUE) { toast('Too many trips are being copied. Switch one off first.'); return; }
+    syncCfg[id] = next;
+    closeSheet();
+    op(async () => { await writeSync(); await syncTrip(d); }).then(() => { haptic('success'); toast(old ? 'Updated' : 'Your share is now in your own expenses'); paintTrips(); });
+  } },
+    h('div', { class: 'hint', style: { marginBottom: '4px' }, text: 'Your share of each expense in this trip is copied into your own expenses and kept up to date. Pay-backs are left out. It refreshes when you open the app.' }),
+    h('label', { class: 'field', text: 'Put it under' }), cat,
+    foreign ? [
+      h('label', { class: 'field', text: `1 ${set.cur} = how many ${d.trip.cur}?` }), rate, info,
+      h('button', { type: 'button', class: 'btn small', style: { marginBottom: '12px' }, text: 'Use today\'s market rate', onclick: () => lookUp(true) })
+    ] : h('div', { style: { height: '12px' } }),
+    h('button', { class: 'btn primary', type: 'submit', text: old ? 'Save' : 'Switch on' })));
+  if (foreign && !rate.value) lookUp(false);
+}
+// Tapping one of these copies in Home or History: it is managed by its trip, so point there instead of editing.
+function tripRowSheet(entry, tripId) {
+  sheet('From a trip', h('div', { class: 'stack' },
+    h('div', { text: `This is your share of “${syncCfg[tripId].name}” (${money(entry.cents)}). It is kept up to date from the trip, so change it there.` }),
+    h('button', { type: 'button', class: 'btn primary', text: 'Open the trip', onclick: () => { closeSheet(); T.id = tripId; T.data = T.join = null; switchTab('trips'); } })));
+}
+
+async function loadTrips() {
+  if (T.id) {
+    const got = await api('GET', '/api/trips/' + T.id);
+    T.data = got.join ? null : got;
+    T.join = got.join || null;
+    if (T.data && syncCfg[T.id]) await op(() => syncTrip(T.data)); // keep my own copies in step with what I am looking at
+  } else T.list = (await api('GET', '/api/trips')).trips;
+}
+function showTrips() { // fetch the latest, then draw
+  paintTrips();
+  return tripOp(async () => {
+    try { await loadTrips(); }
+    catch (e) { // e.g. the trip was deleted: say so, and fall back to the list
+      if (!T.id) throw e;
+      T.id = T.data = T.join = null;
+      toast('Trips: ' + (e && e.message || e), true);
+      await loadTrips();
+    }
+    paintTrips();
+  });
+}
+function openTrip(id) { T.id = id; T.data = T.join = null; window.scrollTo(0, 0); showTrips(); }
+function leaveTrip() { T.id = T.data = T.join = null; window.scrollTo(0, 0); showTrips(); }
+
+function paintTrips() {
+  const host = $('tab-trips');
+  if (T.id && T.data) host.replaceChildren(...tripView(T.data));
+  else if (T.id && T.join) host.replaceChildren(joinView(T.join));
+  else if (T.id || !T.list) host.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'empty', text: 'Loading…' })));
+  else host.replaceChildren(tripListView(T.list));
+}
+
+function sheet(title, ...content) { // same pop-up panel the edit screen uses
+  lastFocus = document.activeElement;
+  const close = h('button', { type: 'button', class: 'btn round', 'aria-label': 'Close', text: '✕', onclick: closeSheet });
+  $('sheet').replaceChildren(h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'row sheet-top' }, h('h2', { text: title }), close), ...content));
+  $('sheet').hidden = false;
+  document.body.classList.add('modal');
+  close.focus();
+  try { if (supports('6.1')) tg.BackButton.show(); } catch {}
+}
+
+/* ---------- list of trips ---------- */
+function tripListView(list) {
+  return h('div', { class: 'card' }, h('h2', { text: '✈️ Trips' }),
+    h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
+    list.length
+      ? list.map(t => h('button', { type: 'button', class: 'item', 'aria-label': `Open ${t.name}`, onclick: () => { haptic(); openTrip(t.id); } },
+          h('span', { class: 'ico', text: '🧳', 'aria-hidden': 'true' }),
+          h('span', { class: 'grow' }, h('span', { class: 't', text: t.name }), h('span', { class: 'hint', text: `${people(t.people)} · ${t.cur}` })),
+          h('span', { class: 'hint', text: '›', 'aria-hidden': 'true' })))
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Start one and invite your friends.'),
+    h('button', { type: 'button', class: 'btn primary', style: { marginTop: '10px' }, text: 'Start a trip', onclick: newTripSheet }));
+}
+function newTripSheet() {
+  const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Trip name, e.g. Japan in December', 'aria-label': 'Trip name', autocomplete: 'off' });
+  const cur = h('select', { 'aria-label': 'Currency' }, CURRENCIES.map(c => h('option', { value: c, text: c })));
+  cur.value = set.cur;
+  sheet('Start a trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    if (!name.value.trim()) { toast('Give the trip a name'); name.focus(); return; }
+    tripOp(async () => {
+      const made = await api('POST', '/api/trips', { name: name.value, cur: cur.value });
+      haptic('success');
+      closeSheet();
+      T.list = null;
+      openTrip(made.id);
+    });
+  } }, name,
+    h('label', { class: 'field', text: 'Currency for this trip', style: { marginTop: 0 } }), cur,
+    h('div', { class: 'hint', style: { margin: '8px 0 12px' }, text: 'Everything in a trip is in one currency.' }),
+    h('button', { class: 'btn primary', type: 'submit', text: 'Create trip' })));
+  name.focus();
+}
+
+/* ---------- invited, not in the trip yet ---------- */
+function joinView(j) {
+  const join = claim => tripOp(async () => {
+    await api('POST', `/api/trips/${j.id}/join`, claim == null ? {} : { claim });
+    haptic('success');
+    T.list = null;
+    await loadTrips();
+    paintTrips();
+  });
+  return h('div', { class: 'card stack' }, h('h2', { text: `Join “${j.name}”?` }),
+    h('div', { class: 'hint', text: `${people(j.people)} so far · ${j.cur}. Everyone in the trip sees its shared expenses and your Telegram first name.` }),
+    j.guests.length ? [h('div', { class: 'sub', text: 'Already on the list? Tap your name:' }),
+      ...j.guests.map(g => h('button', { type: 'button', class: 'btn wide', text: `I'm ${g.name}`, onclick: () => join(g.mid) }))] : null,
+    h('button', { type: 'button', class: 'btn primary', text: j.guests.length ? "I'm not on the list: join as new" : 'Join trip', onclick: () => join() }),
+    h('button', { type: 'button', class: 'btn wide', text: 'Not now', onclick: leaveTrip }));
+}
+
+/* ---------- one trip ---------- */
+function tripView(d) {
+  const money = cents => tripFmt(d.trip.cur).format(cents / 100);
+  const nameOf = mid => { const m = d.members.find(x => x.mid === mid); return m ? m.name + (mid === d.me ? ' (you)' : '') : 'Someone'; };
+  const { bal, spent, pays } = tripMath(d), mine = bal.get(d.me) || 0;
+  const myShare = d.items.filter(i => i.kind !== 'pay').reduce((t, i) => t + (i.shares[d.me] || 0), 0);
+
+  const hero = h('div', { class: 'card hero' },
+    h('div', { class: 'lab', text: d.trip.name }),
+    h('div', { class: 'big', text: money(spent) }),
+    h('div', { class: 'lab', text: `spent together by ${people(d.members.length)}` }),
+    h('div', { class: 'pills' },
+      h('span', { class: 'pill glass', text: mine > 0 ? `You get back ${money(mine)}` : mine < 0 ? `You owe ${money(-mine)}` : "You're all settled" }),
+      h('span', { class: 'pill glass', text: `Your share ${money(myShare)}` })));
+
+  const balances = h('div', { class: 'card' }, h('h2', { text: '⚖️ Balances' }),
+    d.members.map(m => { const v = bal.get(m.mid) || 0; return h('div', { class: 'who' },
+      h('span', { class: 'grow', text: nameOf(m.mid) }),
+      h('span', { class: 'amt ' + (v > 0 ? 'plus' : v < 0 ? 'minus' : ''), text: v > 0 ? `gets back ${money(v)}` : v < 0 ? `owes ${money(-v)}` : 'settled' })); }),
+    pays.length ? [h('div', { class: 'sub', text: 'Simplest way to settle up' }),
+      ...pays.map(p => h('div', { class: 'who' },
+        h('span', { class: 'grow', text: `${nameOf(p.from)} pays ${nameOf(p.to)} ${money(p.cents)}` }),
+        h('button', { type: 'button', class: 'btn small', text: 'Mark paid', onclick: () => confirmThen(`Record that ${nameOf(p.from)} paid ${nameOf(p.to)} ${money(p.cents)}?`, () => saveItem({
+          id: newItemId(), kind: 'pay', day: ymd(today()), cents: p.cents, note: '', paid_by: p.from, shares: { [p.to]: p.cents } }, 'Recorded')) })))] : null);
+
+  const byDay = new Map();
+  for (const it of d.items) byDay.set(it.day, [...(byDay.get(it.day) || []), it]);
+  const log = h('div', { class: 'card' }, h('h2', { text: '🧾 Shared expenses' }),
+    d.items.length ? [...byDay].flatMap(([day, items]) => [h('div', { class: 'day' }, h('span', { text: dayLabel(day) })),
+      ...items.map(it => {
+        const pay = it.kind === 'pay', to = pay ? Number(Object.keys(it.shares)[0]) : 0, n = Object.keys(it.shares).length;
+        return h('button', { type: 'button', class: 'item', 'aria-label': `${it.note || (pay ? 'Pay-back' : 'Expense')}, ${money(it.cents)}. Open`, onclick: () => pay ? paySheet(d, it, nameOf, money) : itemSheet(d, it) },
+          h('span', { class: 'ico', text: pay ? '🤝' : '🧾', 'aria-hidden': 'true' }),
+          h('span', { class: 'grow' },
+            h('span', { class: 't', text: pay ? `${nameOf(it.paid_by)} paid ${nameOf(to)}` : it.note || 'Expense' }),
+            h('span', { class: 'hint', text: pay ? 'Pay-back' : `${nameOf(it.paid_by)} paid · split between ${n === d.members.length ? 'everyone' : people(n)}` })),
+          h('span', { class: 'amt', text: money(it.cents) }));
+      })])
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🌱', 'aria-hidden': 'true' }), 'Nothing shared yet. Add the first expense above.'));
+
+  const guest = h('input', { type: 'text', maxlength: 30, placeholder: 'Add someone by name', 'aria-label': 'Name of the person to add', autocomplete: 'off' });
+  const crew = h('div', { class: 'card' }, h('h2', { text: '👥 People' }),
+    d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: nameOf(m.mid) }), h('span', { class: 'hint', text: m.joined ? 'joined' : 'not joined yet' }))),
+    h('form', { class: 'row', style: { marginTop: '8px' }, novalidate: true, onsubmit: ev => {
+      ev.preventDefault();
+      if (!guest.value.trim()) { guest.focus(); return; }
+      tripOp(async () => { await api('POST', `/api/trips/${d.trip.id}/guests`, { name: guest.value }); haptic('success'); await loadTrips(); paintTrips(); });
+    } }, guest, h('button', { type: 'submit', class: 'btn', style: { flex: 'none' }, text: 'Add' })),
+    h('div', { class: 'hint', style: { marginTop: '8px' }, text: 'Someone added by name can take their spot when they open the invite link.' }),
+    d.trip.mine ? h('button', { type: 'button', class: 'btn danger', text: 'Delete this trip', onclick: () => confirmThen(`Delete “${d.trip.name}” and all its expenses for everyone? This cannot be undone.`, () => tripOp(async () => {
+      await api('DELETE', '/api/trips/' + d.trip.id);
+      if (syncCfg[d.trip.id]) { delete syncCfg[d.trip.id]; await op(writeSync); } // what was copied stays, as ordinary expenses
+      toast('Trip deleted');
+      T.list = null;
+      leaveTrip();
+    })) }) : null);
+
+  return [
+    h('div', { class: 'row', style: { marginBottom: '10px' } },
+      h('button', { type: 'button', class: 'btn small', text: '‹ All trips', onclick: () => { haptic(); T.list = null; leaveTrip(); } }),
+      h('button', { type: 'button', class: 'btn small', text: '🔗 Invite friends', onclick: () => inviteSheet(d) })),
+    hero,
+    h('button', { type: 'button', class: 'btn primary', style: { marginBottom: '12px' }, text: 'Add a shared expense', onclick: () => itemSheet(d) }),
+    balances, log, syncCard(d), crew];
+}
+
+const newItemId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5); // extra letters: two people may add at the same moment
+function saveItem(item, message) {
+  return tripOp(async () => {
+    await api('PUT', `/api/trips/${T.id}/items`, item);
+    haptic('success');
+    closeSheet();
+    toast(message);
+    await loadTrips();
+    paintTrips();
+  });
+}
+function removeItem(id) {
+  confirmThen('Delete this for everyone in the trip?', () => tripOp(async () => {
+    await api('DELETE', `/api/trips/${T.id}/items?id=${encodeURIComponent(id)}`);
+    closeSheet();
+    toast('Deleted');
+    await loadTrips();
+    paintTrips();
+  }));
+}
+
+function inviteSheet(d) {
+  const link = `https://t.me/${BOT_NAME}?startapp=${d.trip.id}`;
+  sheet('Invite friends', h('div', { class: 'stack' },
+    h('div', { class: 'hint', text: 'Anyone who opens this link can join the trip and see its shared expenses, so only send it to the people on the trip.' }),
+    h('div', { class: 'linkbox', text: link }),
+    supports('6.1') ? h('button', { type: 'button', class: 'btn primary', text: 'Send in a Telegram chat', onclick: () => {
+      try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join “${d.trip.name}” on Kaya to split our costs`)}`); } catch { toast('Could not open the share screen. Copy the link instead.'); }
+    } }) : null,
+    h('button', { type: 'button', class: 'btn wide', text: 'Copy link', onclick: async () => toast(await copyText(link) ? 'Link copied' : 'Could not copy. Press and hold the link to copy it.') })));
+}
+
+function paySheet(d, it, nameOf, money) {
+  const to = Number(Object.keys(it.shares)[0]);
+  sheet('Pay-back', h('div', { class: 'stack' },
+    h('div', { text: `${nameOf(it.paid_by)} paid ${nameOf(to)} ${money(it.cents)} on ${dayLabel(it.day).toLowerCase()}.` }),
+    h('button', { type: 'button', class: 'btn danger', text: 'Delete this pay-back', onclick: () => removeItem(it.id) })));
+}
+
+// Add or edit a shared expense: who paid, and how it is split (evenly, or an amount per person).
+function itemSheet(d, it) {
+  const symbol = (tripFmt(d.trip.cur).formatToParts(0).find(p => p.type === 'currency') || {}).value || '';
+  const money = cents => tripFmt(d.trip.cur).format(cents / 100);
+  const label = m => m.name + (m.mid === d.me ? ' (you)' : '');
+  const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: it ? (it.cents / 100).toFixed(2).replace(/\.00$/, '') : '' });
+  const note = h('input', { type: 'text', maxlength: 60, placeholder: 'What was it for?', 'aria-label': 'Note', autocomplete: 'off', value: it ? it.note : '' });
+  const date = h('input', { type: 'date', 'aria-label': 'Date', value: it ? it.day : ymd(today()) });
+  const payer = h('select', { 'aria-label': 'Who paid' }, d.members.map(m => h('option', { value: m.mid, text: label(m) })));
+  payer.value = it ? it.paid_by : d.me;
+
+  // An old expense opens in "evenly" when its shares are even, otherwise in "custom" with its amounts filled in.
+  const old = it ? Object.values(it.shares) : [];
+  let mode = it && Math.max(...old) - Math.min(...old) > 1 ? 'custom' : 'even';
+  const inSplit = new Set(it ? Object.keys(it.shares).map(Number) : d.members.map(m => m.mid));
+  const chips = h('div', { class: 'chips wrapchips', role: 'group', 'aria-label': 'Split between' }, d.members.map(m =>
+    h('button', { type: 'button', class: 'chip', 'aria-pressed': inSplit.has(m.mid) ? 'true' : 'false', text: label(m), onclick: ev => {
+      inSplit.has(m.mid) ? inSplit.delete(m.mid) : inSplit.add(m.mid);
+      ev.currentTarget.setAttribute('aria-pressed', inSplit.has(m.mid) ? 'true' : 'false');
+      haptic(); summary();
+    } })));
+  const custom = new Map(d.members.map(m => [m.mid, h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': `Amount for ${m.name}`, autocomplete: 'off',
+    value: it && mode === 'custom' && it.shares[m.mid] ? (it.shares[m.mid] / 100).toFixed(2).replace(/\.00$/, '') : '', oninput: () => summary() })]));
+  const rows = h('div', {}, d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: label(m) }), custom.get(m.mid))));
+  const info = h('div', { class: 'hint', style: { margin: '6px 0 12px' }, role: 'status' });
+
+  const customShares = () => { // -> { shares, total } or null when a box holds something that is not an amount
+    const shares = {};
+    let total = 0;
+    for (const [mid, box] of custom) {
+      if (!box.value.trim() || /^0+([.,]0*)?$/.test(box.value.trim())) continue;
+      const cents = parseCents(box.value);
+      if (!cents) return null;
+      shares[mid] = cents; total += cents;
+    }
+    return { shares, total };
+  };
+  function summary() {
+    const cents = parseCents(amount.value);
+    chips.hidden = mode !== 'even';
+    rows.hidden = mode !== 'custom';
+    if (mode === 'even') info.textContent = !inSplit.size ? 'Pick at least one person.' : cents ? `${money(Math.floor(cents / inSplit.size))} each, between ${people(inSplit.size)}.` : `Split between ${people(inSplit.size)}.`;
+    else {
+      const c = customShares();
+      info.textContent = !c ? 'Use plain amounts, like 12.50.' : !cents ? `${money(c.total)} entered so far.` : c.total === cents ? 'Adds up to the total. ✓'
+        : c.total < cents ? `${money(cents - c.total)} still to give to someone.` : `${money(c.total - cents)} more than the total.`;
+    }
+  }
+  amount.addEventListener('input', summary);
+  const modeSeg = seg([['even', 'Split evenly'], ['custom', 'Custom amounts']], mode, v => { mode = v; summary(); }, 'How to split');
+  summary();
+
+  sheet(it ? 'Edit shared expense' : 'Add a shared expense', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const cents = parseCents(amount.value);
+    if (!cents) { toast('Enter an amount like 12.50'); amount.focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) { toast('Pick a date'); return; }
+    let shares;
+    if (mode === 'even') {
+      if (!inSplit.size) { toast('Pick at least one person to split between'); return; }
+      shares = splitEvenly(cents, d.members.map(m => m.mid).filter(mid => inSplit.has(mid)));
+    } else {
+      const c = customShares();
+      if (!c) { toast('Use plain amounts, like 12.50'); return; }
+      if (c.total !== cents) { toast(`The amounts add up to ${money(c.total)}, but the total is ${money(cents)}`); return; }
+      shares = c.shares;
+    }
+    saveItem({ id: it ? it.id : newItemId(), kind: 'expense', day: date.value, cents, note: note.value.trim(), paid_by: Number(payer.value), shares }, it ? 'Saved' : `Added ${money(cents)}`);
+  } },
+    h('div', { class: 'amount' }, h('span', { class: 'cur', text: symbol, 'aria-hidden': 'true' }), amount),
+    note,
+    h('label', { class: 'field', text: 'Who paid', style: { marginTop: 0 } }), payer,
+    h('label', { class: 'field', text: 'Date' }), date,
+    h('label', { class: 'field', text: 'How to split' }), modeSeg,
+    h('div', { style: { marginTop: '10px' } }, chips, rows), info,
+    h('button', { class: 'btn primary', type: 'submit', text: it ? 'Save changes' : 'Add expense' })),
+    it ? h('button', { type: 'button', class: 'btn danger', text: 'Delete this expense', onclick: () => removeItem(it.id) }) : null);
+  if (!it) amount.focus();
+}
+
+/* =====================================================================
    Tabs + start-up
    ===================================================================== */
-const TABS = [['home', '🏠', 'Home'], ['insights', '📊', 'Insights'], ['history', '🧾', 'History'], ['settings', '⚙️', 'Settings']];
+const TABS = [['home', '🏠', 'Home'], ['insights', '📊', 'Insights'], ['history', '🧾', 'History'], ...(tripsOn ? [['trips', '✈️', 'Trips']] : []), ['settings', '⚙️', 'Settings']];
 function refresh() {
   if (S.tab === 'home') renderHome();
   else if (S.tab === 'insights') renderInsights();
   else if (S.tab === 'history') renderHistory();
+  else if (S.tab === 'trips') showTrips();
 }
 function switchTab(name) {
   S.tab = name;
@@ -1155,6 +1670,7 @@ function switchTab(name) {
 
 try { absorb(localStorage.getItem('settings')); } catch {} // instant start with the last-used look
 try { absorbCats(localStorage.getItem('categories')); } catch {}
+try { if (tripsOn) absorbSync(localStorage.getItem('tripsync')); } catch {}
 setCurrency();
 applyTheme();
 for (const [id, emoji, name] of TABS) $('nav').append(h('button', { type: 'button', role: 'tab', 'data-tab': id, 'aria-controls': 'tab-' + id, onclick: () => { haptic(); switchTab(id); } },
@@ -1180,7 +1696,7 @@ document.addEventListener('focusout', () => document.body.classList.remove('kb')
 let resizeTimer, lastWidth = window.innerWidth;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (window.innerWidth !== lastWidth) { lastWidth = window.innerWidth; if (S.tab === 'insights') renderInsights(); } }, 150); });
 let hiddenAt = 0; // coming back after a while: re-read, in case something was added on another device
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 30000) { cache.clear(); refresh(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 30000) { cache.clear(); refresh(); syncAllTrips(); } });
 try { darkQuery.addEventListener('change', applyTheme); } catch { try { darkQuery.addListener(applyTheme); } catch {} }
 if (tg) {
   try { tg.ready(); tg.expand(); tg.onEvent('themeChanged', applyTheme); if (supports('6.1')) tg.BackButton.onClick(closeSheet); } catch {}
@@ -1188,8 +1704,9 @@ if (tg) {
 
 (async () => {
   if (useCloud) await op(async () => { // settings follow the person across devices
-    const got = await store.getMany(['settings', 'categories']);
+    const got = await store.getMany(['settings', 'categories', ...(tripsOn ? ['tripsync'] : [])]);
     const saved = got.settings;
+    if (got.tripsync) { absorbSync(got.tripsync); try { localStorage.setItem('tripsync', got.tripsync); } catch {} }
     if (got.categories) { absorbCats(got.categories); try { localStorage.setItem('categories', got.categories); } catch {} }
     if (saved) { absorb(saved); try { localStorage.setItem('settings', saved); } catch {} }
   });
@@ -1199,7 +1716,12 @@ if (tg) {
   paintCats();
   rebuildHomeForm();
   S.periodSeg.set(set.period);
-  switchTab('home');
+  // Opened from a trip invite link: go straight to that trip.
+  let invited = '';
+  try { invited = tripsOn && /^[a-z0-9]{14}$/.test(tg.initDataUnsafe.start_param || '') ? tg.initDataUnsafe.start_param : ''; } catch {}
+  if (invited) T.id = invited;
+  switchTab(invited ? 'trips' : 'home');
+  syncAllTrips(); // only contacts the server when a trip is being copied into my own expenses
 })();
 </script>
 </body>
