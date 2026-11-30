@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Expenses</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font: 16px system-ui, sans-serif;
+    background: var(--tg-theme-secondary-bg-color, #f1f1f4);
+    color: var(--tg-theme-text-color, #111); }
+  .card { background: var(--tg-theme-bg-color, #fff); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  input, select, button { font: inherit; color: inherit; border-radius: 8px; border: 1px solid #8884; padding: 10px; background: transparent; }
+  input, select { width: 100%; min-width: 0; margin-bottom: 8px; }
+  option { color: #111; }
+  button { cursor: pointer; }
+  button.primary { width: 100%; border: 0; background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .hint { color: var(--tg-theme-hint-color, #777); font-size: 13px; }
+  .total { font-size: 30px; font-weight: 700; text-align: center; margin: 8px 0; }
+  .bar { height: 6px; border-radius: 3px; background: var(--tg-theme-button-color, #2481cc); margin: 4px 0 10px; }
+  .item { padding: 8px 0; border-bottom: 1px solid #8883; }
+  .item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .item button { border: 0; color: var(--tg-theme-destructive-text-color, #d33); }
+</style>
+</head>
+<body>
+<form class="card" id="form">
+  <input id="amount" type="text" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
+  <select id="category" aria-label="Category"></select>
+  <input id="note" maxlength="60" placeholder="Note (optional)" aria-label="Note">
+  <input id="date" type="date" aria-label="Date" required>
+  <button class="primary" id="save" disabled>Add expense</button>
+</form>
+
+<div class="card">
+  <div class="row">
+    <button type="button" id="prev" aria-label="Previous month">‹</button>
+    <strong id="monthLabel"></strong>
+    <button type="button" id="next" aria-label="Next month">›</button>
+  </div>
+  <div class="total" id="total">…</div>
+  <div id="summary"></div>
+</div>
+
+<div class="card">
+  <div id="list"></div>
+  <button type="button" id="export" style="width:100%;margin-top:10px">Copy month as CSV</button>
+</div>
+<div class="hint" id="status"></div>
+
+<script>
+const CURRENCY = 'SGD';
+// Only add new categories at the END: saved expenses refer to them by position.
+const CATEGORIES = ['🍜 Food', '🚌 Transport', '🛍 Shopping', '🏠 Bills', '🎮 Fun', '💊 Health', '📦 Other'];
+const MAX_VALUE = 4096; // CloudStorage limit per item
+
+const tg = window.Telegram && window.Telegram.WebApp;
+const supports = v => !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v));
+const useCloud = supports('6.9') && !!tg.initData;
+const $ = id => document.getElementById(id);
+
+// ---------- storage ----------
+const cloud = (method, ...args) => new Promise((resolve, reject) =>
+  tg.CloudStorage[method](...args, (err, res) => err ? reject(new Error(err)) : resolve(res)));
+
+const store = useCloud ? {
+  keys: () => cloud('getKeys'),
+  getMany: keys => keys.length ? cloud('getItems', keys) : Promise.resolve({}),
+  set: (k, v) => cloud('setItem', k, v),
+  remove: k => cloud('removeItem', k)
+} : { // browser fallback for testing outside Telegram
+  keys: async () => Object.keys(localStorage),
+  getMany: async keys => Object.fromEntries(keys.map(k => [k, localStorage.getItem(k)])),
+  set: async (k, v) => localStorage.setItem(k, v),
+  remove: async k => localStorage.removeItem(k)
+};
+
+// Each month is split into chunks: m202611_0, m202611_1, ...
+const prefix = month => 'm' + month.replace('-', '') + '_';
+const monthKeys = async month => (await store.keys())
+  .filter(k => k.startsWith(prefix(month)))
+  .sort((a, b) => a.split('_')[1] - b.split('_')[1]);
+
+async function loadMonth(month) {
+  const keys = await monthKeys(month);
+  const values = await store.getMany(keys);
+  const byId = new Map(); // de-duplicates if an earlier save was interrupted
+  for (const k of keys) for (const row of JSON.parse(values[k] || '[]')) byId.set(row[0], row);
+  return [...byId.values()];
+}
+
+function toChunks(rows) {
+  const chunks = [];
+  let current = [];
+  for (const row of rows) {
+    if (current.length && JSON.stringify([...current, row]).length > MAX_VALUE) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(row);
+  }
+  if (current.length) chunks.push(current);
+  return chunks.map(c => JSON.stringify(c));
+}
+
+async function saveMonth(month, rows) {
+  const old = await monthKeys(month);
+  const chunks = toChunks(rows);
+  for (let i = 0; i < chunks.length; i++) await store.set(prefix(month) + i, chunks[i]);
+  for (const k of old) if (Number(k.split('_')[1]) >= chunks.length) await store.remove(k);
+}
+
+// ---------- app ----------
+// row = [id, cents, categoryIndex, day, note]
+const pad = n => String(n).padStart(2, '0');
+const now = new Date();
+const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+let month = today.slice(0, 7);
+let rows = [];
+let busy = true;
+
+const money = cents => new Intl.NumberFormat('en-SG', { style: 'currency', currency: CURRENCY }).format(cents / 100);
+
+function parseCents(text) {
+  const t = text.trim().replace(',', '.');
+  if (!/^(\d{1,9}(\.\d{0,2})?|\.\d{1,2})$/.test(t)) return null;
+  const cents = Math.round(Number(t) * 100);
+  return cents > 0 ? cents : null;
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const b of document.querySelectorAll('button')) b.disabled = value;
+}
+
+function render() {
+  const [y, m] = month.split('-').map(Number);
+  $('monthLabel').textContent = new Date(y, m - 1).toLocaleDateString('en-SG', { month: 'long', year: 'numeric' });
+  $('total').textContent = money(rows.reduce((s, r) => s + r[1], 0));
+
+  const sums = CATEGORIES.map((name, i) => [name, rows.filter(r => r[2] === i).reduce((s, r) => s + r[1], 0)])
+    .filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  $('summary').replaceChildren(...sums.flatMap(([name, sum]) => {
+    const line = el('div', undefined, 'row');
+    line.append(el('span', name), el('span', money(sum)));
+    const bar = el('div', undefined, 'bar');
+    bar.style.width = (sum / sums[0][1] * 100) + '%';
+    return [line, bar];
+  }));
+
+  const sorted = [...rows].sort((a, b) => b[3] - a[3]);
+  $('list').replaceChildren(...(sorted.length ? sorted.map(([id, cents, cat, day, note]) => {
+    const item = el('div', undefined, 'row item');
+    const info = el('div', undefined, 'grow');
+    info.append(el('div', CATEGORIES[cat]), el('div', `${day}/${m}${note ? ' · ' + note : ''}`, 'hint'));
+    const del = el('button', '✕');
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Delete');
+    del.onclick = () => confirmDelete(id);
+    item.append(info, el('strong', money(cents)), del);
+    return item;
+  }) : [el('div', 'No expenses this month', 'hint')]));
+}
+
+// Run one storage action at a time and report failures.
+async function run(action) {
+  if (busy) return;
+  setBusy(true);
+  $('status').textContent = '';
+  try {
+    await action();
+    render();
+    setBusy(false);
+  } catch (e) {
+    $('status').textContent = 'Storage error: ' + e.message + '. Close and reopen the app.';
+  }
+}
+
+async function show(newMonth) {
+  const loaded = await loadMonth(newMonth);
+  month = newMonth;
+  rows = loaded;
+}
+
+function shift(delta) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta);
+  run(() => show(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`));
+}
+
+function confirmDelete(id) {
+  const go = ok => ok && run(async () => {
+    const next = (await loadMonth(month)).filter(r => r[0] !== id);
+    await saveMonth(month, next);
+    rows = next;
+  });
+  if (supports('6.2')) tg.showConfirm('Delete this expense?', go);
+  else go(confirm('Delete this expense?'));
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const cents = parseCents($('amount').value);
+  if (!cents) { $('status').textContent = 'Enter an amount like 12.50'; return; }
+  const date = $('date').value;
+  const target = date.slice(0, 7);
+  run(async () => {
+    const row = [Date.now().toString(36), cents, Number($('category').value), Number(date.slice(8)), $('note').value.trim()];
+    const next = [...await loadMonth(target), row];
+    await saveMonth(target, next);
+    month = target;
+    rows = next;
+    $('amount').value = $('note').value = '';
+    if (supports('6.1')) tg.HapticFeedback.notificationOccurred('success');
+  });
+};
+
+$('export').onclick = async () => {
+  const cell = s => {
+    if (/^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const csv = ['date,category,amount,note', ...rows.map(([, c, cat, day, note]) =>
+    [`${month}-${pad(day)}`, cell(CATEGORIES[cat]), (c / 100).toFixed(2), cell(note)].join(','))].join('\n');
+  try {
+    await navigator.clipboard.writeText(csv);
+    $('status').textContent = 'CSV copied';
+  } catch {
+    $('status').textContent = 'Could not copy on this device';
+  }
+};
+
+$('prev').onclick = () => shift(-1);
+$('next').onclick = () => shift(1);
+CATEGORIES.forEach((name, i) => $('category').add(new Option(name, i)));
+$('date').value = today;
+if (tg) { tg.ready(); tg.expand(); }
+
+busy = false;
+run(() => show(month));
+</script>
+</body>
+</html>
