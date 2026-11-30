@@ -95,6 +95,11 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
   .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; padding: 8px 2px;
     border-radius: 18px; border: 2px solid transparent; background: var(--soft); color: var(--text2); font-size: 11.5px; font-weight: 700;
     transition: transform .12s, background-color .15s; }
+  .tile > span:last-child { max-width: 100%; overflow-wrap: anywhere; }
+  .catedit { display: flex; gap: 8px; margin-top: 10px; }
+  .catedit .emo { flex: none; width: 64px; text-align: center; font-size: 20px; padding-left: 4px; padding-right: 4px; }
+  .catbtns { display: flex; gap: 8px; margin-top: 8px; }
+  .catbtns .btn { flex: 1; }
   .tile .e { font-size: 22px; line-height: 1.15; }
   .tile.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
   .form > input { margin-bottom: 10px; }
@@ -227,7 +232,8 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
 /* =====================================================================
    Things you may want to edit
    ===================================================================== */
-// Only add new categories at the END: saved expenses refer to them by position.
+// Starting categories. People edit their own in Settings.
+// Saved expenses refer to categories by position, so entries are hidden when deleted, never removed.
 const CATS = [
   ['🍜', 'Food'], ['🚌', 'Transport'], ['🛍', 'Shopping'], ['🏠', 'Bills'], ['🎮', 'Fun'], ['💊', 'Health'], ['📦', 'Other'],
   ['☕', 'Drinks'], ['🛒', 'Groceries'], ['✈️', 'Travel'], ['🎁', 'Gifts'], ['💅', 'Self-care']
@@ -235,9 +241,9 @@ const CATS = [
 // The order categories are shown in (numbers are positions in CATS, starting at 0). Safe to reorder.
 const CAT_ORDER = [0, 7, 8, 1, 2, 3, 4, 5, 11, 9, 10, 6];
 // Theme presets: [id, name, colour angle 0-359].
-const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 150], ['ocean', 'Ocean', 235], ['indigo', 'Indigo', 275]];
+const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 135], ['ocean', 'Ocean', 235], ['indigo', 'Indigo', 275], ['grey', 'Grey', 255]];
 const CURRENCIES = ['SGD', 'MYR', 'IDR', 'THB', 'PHP', 'VND', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'INR'];
-const DEFAULTS = { preset: 'grape', hue: 305, mode: 'auto', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
+const DEFAULTS = { preset: 'matcha', hue: 135, look: 'light', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
 const MAX_VALUE = 4096; // CloudStorage limit per item
 
 /* =====================================================================
@@ -384,7 +390,15 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const pct = (x, total) => { const p = total ? x / total * 100 : 0; return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; };
 const catE = i => (CATS[i] || ['❓'])[0];
 const catN = i => (CATS[i] || ['', 'Unknown'])[1];
-const ORDER = [...CAT_ORDER.filter(i => CATS[i]), ...CATS.keys()].filter((v, i, a) => a.indexOf(v) === i);
+const order = () => [...CAT_ORDER.filter(i => CATS[i]), ...CATS.keys()].filter((v, i, a) => a.indexOf(v) === i);
+const isLive = i => !!CATS[i] && !CATS[i][2]; // third value 1 = deleted
+const liveCats = () => order().filter(isLive);
+function absorbCats(json) {
+  try {
+    const list = JSON.parse(json);
+    if (Array.isArray(list) && list.every(c => Array.isArray(c) && typeof c[0] === 'string' && typeof c[1] === 'string') && list.some(c => !c[2])) CATS.splice(0, CATS.length, ...list);
+  } catch {}
+}
 const longDay = d => `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
 function dayLabel(date) {
   const t = today();
@@ -494,9 +508,12 @@ function onWhite(C, H) { // strongest colour at this angle that white text still
   for (let L = 0.62; ; L -= 0.01) { const c = oklch(L, C, H); if (L < 0.3 || contrast(WHITE, c) >= 4.5) return c; }
 }
 
-function themeTokens(H, dark) {
+function themeTokens(H, dark, preset) {
+  if (preset === 'berry') return pinkTokens(H, dark);
+  if (preset === 'matcha') return sageTokens(H, dark);
+  const k = preset === 'grey' ? 0.1 : 1; // grey is the same palette with almost no colour
   const H2 = H >= 30 && H <= 110 ? H - 35 : H + 35; // second colour for the gradient card
-  const c = (L, C, hue = H) => oklch(L, C, hue);
+  const c = (L, C, hue = H) => oklch(L, C * k, hue);
   return dark ? {
     bg: c(.19, .02), card: c(.245, .025), soft: c(.3, .03), line: c(.36, .03), raise: c(.42, .045),
     text: c(.96, .01), text2: c(.84, .02), hint: c(.71, .025),
@@ -506,10 +523,28 @@ function themeTokens(H, dark) {
   } : {
     bg: c(.965, .022), card: c(.995, .004), soft: c(.945, .028), line: c(.9, .025), raise: c(.995, .004),
     text: c(.25, .035), text2: c(.44, .03), hint: c(.54, .03),
-    accent: onWhite(.21, H), 'accent-ink': WHITE, 'accent-soft': c(.93, .05),
-    'hero-a': onWhite(.21, H), 'hero-b': onWhite(.2, H2), 'hero-ink': WHITE,
+    accent: onWhite(.21 * k, H), 'accent-ink': WHITE, 'accent-soft': c(.93, .05),
+    'hero-a': onWhite(.21 * k, H), 'hero-b': onWhite(.2 * k, H2), 'hero-ink': WHITE,
     danger: '#c93434', shadow: `0 14px 34px -18px ${toHex(c(.45, .1))}66`
   };
+}
+
+function pinkTokens(H, dark) { // baby pink: pale fills with dark text on them
+  const c = (L, C, hue = H) => oklch(L, C, hue);
+  const ink = c(.33, .07);
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: c(.83, .085), 'accent-ink': ink, 'hero-a': c(.91, .05), 'hero-b': c(.86, .075), 'hero-ink': ink });
+  if (!dark) Object.assign(t, { bg: c(.98, .012), soft: c(.965, .018), line: c(.93, .025), 'accent-soft': c(.945, .03), shadow: `0 14px 34px -18px ${toHex(c(.7, .08))}66` });
+  return t;
+}
+
+function sageTokens(H, dark) { // soft grey-green with dark text on it
+  const c = (L, C) => oklch(L, C, H);
+  const ink = c(.27, .035);
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: c(.75, .06), 'accent-ink': ink, 'hero-a': c(.84, .045), 'hero-b': c(.75, .06), 'hero-ink': ink });
+  if (!dark) Object.assign(t, { bg: c(.968, .01), soft: c(.948, .016), line: c(.9, .022), 'accent-soft': c(.925, .03), shadow: `0 14px 34px -18px ${toHex(c(.55, .05))}66` });
+  return t;
 }
 
 function telegramTokens(dark) { // follow the colours of the person's Telegram theme
@@ -529,8 +564,8 @@ function telegramTokens(dark) { // follow the colours of the person's Telegram t
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const follow = inTg ? tg.colorScheme === 'dark' : darkQuery.matches;
-  const dark = set.preset === 'telegram' && inTg ? follow : set.mode === 'dark' || (set.mode === 'auto' && follow);
-  const t = set.preset === 'telegram' ? telegramTokens(dark) : themeTokens(set.hue, dark);
+  const dark = set.preset === 'telegram' && inTg ? follow : set.look === 'dark' || (set.look === 'auto' && follow);
+  const t = set.preset === 'telegram' ? telegramTokens(dark) : themeTokens(set.hue, dark, set.preset);
   const css = document.documentElement.style;
   for (const k in t) css.setProperty('--' + k, typeof t[k] === 'string' ? t[k] : toHex(t[k]));
   css.colorScheme = dark ? 'dark' : 'light';
@@ -551,13 +586,13 @@ const seq = { home: 0, ins: 0, his: 0 };
    Add / edit form
    ===================================================================== */
 function buildForm({ entry, onDone }) {
-  let cat = entry ? entry.cat : (CATS[set.lastCat] ? set.lastCat : 0);
+  let cat = entry ? entry.cat : (isLive(set.lastCat) ? set.lastCat : liveCats()[0]);
   const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: entry ? (entry.cents / 100).toFixed(2) : '' });
   const note = h('input', { type: 'text', maxlength: 60, placeholder: 'Add a note (optional)', 'aria-label': 'Note', autocomplete: 'off', value: entry ? entry.note : '' });
   const date = h('input', { type: 'date', 'aria-label': 'Date', required: true, value: entry ? entry.date : ymd(today()) });
   const tiles = h('div', { class: 'tiles', role: 'radiogroup', 'aria-label': 'Category' });
   const paintTiles = () => { for (const b of tiles.children) { const on = Number(b.dataset.i) === cat; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); } };
-  for (const i of ORDER) tiles.append(h('button', { type: 'button', class: 'tile', role: 'radio', 'data-i': i, onclick: () => { cat = i; paintTiles(); haptic(); } },
+  for (const i of order().filter(i => isLive(i) || i === cat)) tiles.append(h('button', { type: 'button', class: 'tile', role: 'radio', 'data-i': i, onclick: () => { cat = i; paintTiles(); haptic(); } },
     h('span', { class: 'e', text: catE(i), 'aria-hidden': 'true' }), h('span', { text: catN(i) })));
   paintTiles();
 
@@ -924,7 +959,7 @@ async function renderHistory() {
   const all = await entriesBetween(start, addMonths(start, 1));
   if (my !== seq.his) return;
 
-  const used = ORDER.filter(i => all.some(e => e.cat === i));
+  const used = order().filter(i => all.some(e => e.cat === i));
   if (!used.includes(S.hCat)) S.hCat = -1;
   const chip = (i, text) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(S.hCat === i), text, onclick: () => { S.hCat = i; haptic(); renderHistory(); } });
   $('hisChips').replaceChildren(...(used.length > 1 ? [chip(-1, 'All'), ...used.map(i => chip(i, `${catE(i)} ${catN(i)}`))] : []));
@@ -948,6 +983,79 @@ async function renderHistory() {
    Settings
    ===================================================================== */
 let paintSettings = () => {};
+let paintCats = () => {};
+const MAX_CATS = 40; // including deleted ones; keeps the list within one storage item
+function rebuildHomeForm() { $('homeForm').replaceChildren(h('h2', { text: 'Add an expense' }), buildForm({})); }
+
+// Re-read before changing, so edits made on another device are kept.
+function changeCats(change, message) {
+  return op(async () => {
+    if (useCloud) absorbCats((await store.getMany(['categories'])).categories);
+    const next = CATS.map(c => [...c]);
+    const problem = change(next);
+    if (problem) { toast(problem); return false; }
+    const json = JSON.stringify(next);
+    if (json.length > MAX_VALUE) { toast('Too many categories'); return false; }
+    if (useCloud) await store.set('categories', json);
+    try { localStorage.setItem('categories', json); } catch {}
+    CATS.splice(0, CATS.length, ...next);
+    rebuildHomeForm();
+    paintCats();
+    haptic('success');
+    toast(message);
+    return true;
+  });
+}
+
+function buildCategoryCard() {
+  const box = h('div');
+  let editing = null; // position being edited, -1 for a new one
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const editor = i => {
+    const emoji = h('input', { class: 'emo', type: 'text', maxlength: 8, 'aria-label': 'Emoji', placeholder: '🏷️', autocomplete: 'off', value: i < 0 ? '' : CATS[i][0] });
+    const name = h('input', { type: 'text', maxlength: 14, 'aria-label': 'Category name', placeholder: 'Name', autocomplete: 'off', value: i < 0 ? '' : CATS[i][1] });
+    return h('form', { novalidate: true, onsubmit: async ev => {
+      ev.preventDefault();
+      const e = emoji.value.trim() || '🏷️', n = name.value.trim();
+      if (!n) { toast('Give it a name'); return; }
+      const ok = await changeCats(list => {
+        if (list.some((c, j) => j !== i && !c[2] && same(c[1], n))) return 'That name is already used';
+        if (i >= 0) { list[i] = [e, n]; return; }
+        const old = list.findIndex(c => c[2] && same(c[1], n)); // bring a deleted one back
+        if (old >= 0) list[old] = [e, n];
+        else if (list.length >= MAX_CATS) return 'Too many categories';
+        else list.push([e, n]);
+      }, i < 0 ? `Added ${e} ${n}` : `Saved ${e} ${n}`);
+      if (ok) { editing = null; paintCats(); }
+    } },
+      h('div', { class: 'catedit' }, emoji, name),
+      h('div', { class: 'catbtns' },
+        h('button', { type: 'submit', class: 'btn', text: i < 0 ? 'Add' : 'Save' }),
+        h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => { editing = null; paintCats(); } })),
+      i < 0 ? null : h('button', { type: 'button', class: 'btn danger', text: 'Delete category', onclick: () => {
+        const question = `Delete ${CATS[i][1]}? Past expenses keep this label.`;
+        const go = async ok => {
+          if (!ok) return;
+          if (await changeCats(list => {
+            if (list.filter(c => !c[2]).length < 2) return 'Keep at least one category';
+            list[i] = [list[i][0], list[i][1], 1];
+          }, 'Category deleted')) { editing = null; paintCats(); }
+        };
+        if (supports('6.2')) tg.showConfirm(question, go);
+        else go(confirm(question));
+      } }));
+  };
+  paintCats = () => {
+    box.replaceChildren(
+      ...liveCats().map(i => editing === i ? editor(i) : h('button', { type: 'button', class: 'item', 'aria-label': `Edit ${CATS[i][1]}`, onclick: () => { editing = i; paintCats(); } },
+        h('span', { class: 'ico', text: CATS[i][0], 'aria-hidden': 'true' }),
+        h('span', { class: 'grow' }, h('span', { class: 't', text: CATS[i][1] })),
+        h('span', { class: 'hint', text: 'Edit' }))),
+      editing === -1 ? editor(-1) : h('button', { type: 'button', class: 'btn wide', text: '＋ Add category', style: { marginTop: '10px' }, onclick: () => { editing = -1; paintCats(); } }));
+  };
+  paintCats();
+  return h('div', { class: 'card' }, h('h2', { text: '🗂 Categories' }), box);
+}
 function buildSettings() {
   const themeChanged = save => { applyTheme(); paintSettings(); if (save) saveSettings(); };
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Theme colour' });
@@ -957,13 +1065,13 @@ function buildSettings() {
     if (p) set.hue = p[2];
     haptic(); themeChanged(true);
   } }, h('span', { class: 'dot', style: { background }, text: glyph || '', 'aria-hidden': 'true' }), h('span', { text: name })));
-  for (const [id, name, hue] of PRESETS) { const t = themeTokens(hue, false); swatch(id, name, `linear-gradient(135deg, ${toHex(t['hero-a'])}, ${toHex(t['hero-b'])})`); }
+  for (const [id, name, hue] of PRESETS) { const t = themeTokens(hue, false, id); swatch(id, name, `linear-gradient(135deg, ${toHex(t['hero-a'])}, ${toHex(t['hero-b'])})`); }
   swatch('telegram', 'Telegram', 'linear-gradient(135deg, #37aee2, #1e88c8)', '✈️');
 
   const stops = Array.from({ length: 13 }, (_, i) => toHex(onWhite(.21, i * 30))).join(', ');
   const hue = h('input', { type: 'range', min: 0, max: 359, step: 1, 'aria-label': 'Custom colour', style: { background: `linear-gradient(90deg, ${stops})` },
     oninput: () => { set.preset = 'custom'; set.hue = Number(hue.value); themeChanged(false); }, onchange: () => saveSettings() });
-  const mode = seg([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], set.mode, v => { set.mode = v; themeChanged(true); }, 'Light or dark');
+  const mode = seg([['light', 'Light'], ['dark', 'Dark'], ['auto', 'Auto']], set.look, v => { set.look = v; themeChanged(true); }, 'Light or dark');
   const modeRow = h('div', null, h('label', { class: 'field', text: 'Light or dark' }), mode);
 
   const budget = h('input', { id: 'budgetInput', type: 'text', inputmode: 'decimal', placeholder: 'No budget', 'aria-label': 'Monthly budget', autocomplete: 'off',
@@ -998,7 +1106,7 @@ function buildSettings() {
   paintSettings = () => {
     for (const b of swatches.children) b.setAttribute('aria-checked', b.dataset.id === set.preset);
     hue.value = set.hue;
-    mode.set(set.mode);
+    mode.set(set.look);
     modeRow.hidden = set.preset === 'telegram' && inTg;
     budget.value = set.budget ? (set.budget / 100).toFixed(2).replace(/\.00$/, '') : '';
     currency.value = set.cur;
@@ -1006,6 +1114,7 @@ function buildSettings() {
   };
 
   $('tab-settings').append(
+    buildCategoryCard(),
     h('div', { class: 'card' }, h('h2', { text: '🎨 Theme' }), swatches,
       h('label', { class: 'field', text: 'Or mix your own colour' }), hue, modeRow),
     h('div', { class: 'card' }, h('h2', { text: '🎯 Monthly budget' }),
@@ -1045,6 +1154,7 @@ function switchTab(name) {
 }
 
 try { absorb(localStorage.getItem('settings')); } catch {} // instant start with the last-used look
+try { absorbCats(localStorage.getItem('categories')); } catch {}
 setCurrency();
 applyTheme();
 for (const [id, emoji, name] of TABS) $('nav').append(h('button', { type: 'button', role: 'tab', 'data-tab': id, 'aria-controls': 'tab-' + id, onclick: () => { haptic(); switchTab(id); } },
@@ -1057,6 +1167,13 @@ buildSettings();
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.plot')) document.querySelectorAll('.plot').forEach(clearPlot); });
+// iPhones keep the keyboard open when you tap elsewhere, so close it ourselves.
+// Capture phase: runs first, so a button that focuses a field afterwards still works.
+// Listens on the containers, not document, because iOS does not send document taps on plain areas.
+for (const id of ['app', 'sheet']) $(id).addEventListener('click', e => {
+  const field = document.activeElement;
+  if (field && field.matches('input, textarea') && !e.target.closest('input, textarea, select, label, .amount')) field.blur();
+}, true);
 // Hide the bottom bar while the keyboard is open so it does not cover the form.
 document.addEventListener('focusin', e => { if (e.target.matches('input:not([type=range]):not([type=date]), textarea')) document.body.classList.add('kb'); });
 document.addEventListener('focusout', () => document.body.classList.remove('kb'));
@@ -1071,12 +1188,16 @@ if (tg) {
 
 (async () => {
   if (useCloud) await op(async () => { // settings follow the person across devices
-    const saved = (await store.getMany(['settings'])).settings;
+    const got = await store.getMany(['settings', 'categories']);
+    const saved = got.settings;
+    if (got.categories) { absorbCats(got.categories); try { localStorage.setItem('categories', got.categories); } catch {} }
     if (saved) { absorb(saved); try { localStorage.setItem('settings', saved); } catch {} }
   });
   setCurrency();
   applyTheme();
   paintSettings();
+  paintCats();
+  rebuildHomeForm();
   S.periodSeg.set(set.period);
   switchTab('home');
 })();
