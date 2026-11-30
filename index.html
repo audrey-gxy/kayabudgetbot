@@ -51,6 +51,8 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
   .btn:active, .tile:active, #nav button:active { transform: scale(.96); }
   .btn.primary { width: 100%; min-height: 52px; font-size: 17px; background: var(--accent); color: var(--accent-ink); }
   .btn.wide { width: 100%; }
+  .btn.soft { width: 100%; font-size: 15px; background: var(--accent-soft); color: var(--text); }
+  .pagetitle { font-size: 24px; font-weight: 800; line-height: 1.2; margin: 0 0 6px; color: var(--text); }
   .btn.small { min-height: 34px; padding: 4px 14px; font-size: 13px; }
   .btn.danger { width: 100%; margin-top: 8px; background: none; color: var(--danger); }
   .btn.round { width: 44px; padding: 0; font-size: 20px; flex: none; }
@@ -207,6 +209,7 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
     max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 22px; background: var(--text); color: var(--card);
     font-size: 14px; font-weight: 700; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.show.sticky { pointer-events: auto; cursor: pointer; }
   body.kb #toast, body.modal #toast { bottom: 24px; }
 
   #problem { position: fixed; z-index: 99; left: 12px; right: 12px; top: 12px; padding: 12px 14px; border-radius: 16px;
@@ -452,13 +455,17 @@ function parseCents(text) {
 const haptic = kind => { try { if (supports('6.1')) kind ? tg.HapticFeedback.notificationOccurred(kind) : tg.HapticFeedback.selectionChanged(); } catch {} };
 
 let toastTimer;
+function hideToast() { const t = $('toast'); t.classList.remove('show', 'sticky'); }
 function toast(message, sticky) {
   const t = $('toast');
   t.textContent = message;
+  t.classList.toggle('sticky', !!sticky);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  if (!sticky) toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  toastTimer = setTimeout(hideToast, sticky ? 5000 : 2600); // error messages stay longer, but never forever
 }
+$('toast').addEventListener('click', hideToast); // tap the message to dismiss it
+document.addEventListener('pointerdown', e => { if ($('toast').classList.contains('sticky') && e.target !== $('toast')) hideToast(); }, true); // or tap anywhere else
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
@@ -634,7 +641,7 @@ const seq = { home: 0, ins: 0, his: 0 };
    Add / edit form
    ===================================================================== */
 function buildForm({ entry, onDone }) {
-  let cat = entry ? entry.cat : (isLive(set.lastCat) ? set.lastCat : liveCats()[0]);
+  let cat = entry ? entry.cat : liveCats()[0]; // new expenses always start on the first category (Food)
   const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: entry ? (entry.cents / 100).toFixed(2) : '' });
   const note = h('input', { type: 'text', maxlength: 60, placeholder: 'Add a note (optional)', 'aria-label': 'Note', autocomplete: 'off', value: entry ? entry.note : '' });
   const date = h('input', { type: 'date', 'aria-label': 'Date', required: true, value: entry ? entry.date : ymd(today()) });
@@ -665,7 +672,7 @@ function buildForm({ entry, onDone }) {
       toast(`${entry ? 'Saved' : 'Added'} ${catE(cat)} ${money(cents)}`);
       if (!entry) {
         amount.value = note.value = '';
-        if (set.lastCat !== cat) { set.lastCat = cat; saveSettings(); }
+        cat = liveCats()[0]; paintTiles(); // back to Food for the next one
       }
       if (onDone) onDone();
       refresh();
@@ -1462,21 +1469,21 @@ function sheet(title, ...content) { // same pop-up panel the edit screen uses
 
 /* ---------- list of trips ---------- */
 function tripListView(list) {
-  return h('div', { class: 'card' }, h('h2', { text: '✈️ Trips' }),
-    h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
+  return h('div', { class: 'card' }, h('h2', { class: 'pagetitle', text: '✈️ Trips' }),
+    h('div', { class: 'hint', style: { marginBottom: '14px', color: 'var(--text2)' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
+    h('button', { type: 'button', class: 'btn soft', style: { marginBottom: '6px' }, text: '＋ New Trip', onclick: newTripSheet }),
     list.length
       ? list.map(t => h('button', { type: 'button', class: 'item', 'aria-label': `Open ${t.name}`, onclick: () => { haptic(); openTrip(t.id); } },
           h('span', { class: 'ico', text: '🧳', 'aria-hidden': 'true' }),
           h('span', { class: 'grow' }, h('span', { class: 't', text: t.name }), h('span', { class: 'hint', text: `${people(t.people)} · ${t.cur}` })),
           h('span', { class: 'hint', text: '›', 'aria-hidden': 'true' })))
-      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Start one and invite your friends.'),
-    h('button', { type: 'button', class: 'btn primary', style: { marginTop: '10px' }, text: 'Start a trip', onclick: newTripSheet }));
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Tap New Trip and invite your friends.'));
 }
 function newTripSheet() {
   const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Trip name, e.g. Japan in December', 'aria-label': 'Trip name', autocomplete: 'off' });
   const cur = h('select', { 'aria-label': 'Currency' }, CURRENCIES.map(c => h('option', { value: c, text: c })));
   cur.value = set.cur;
-  sheet('Start a trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+  sheet('New Trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
     ev.preventDefault();
     if (!name.value.trim()) { toast('Give the trip a name'); name.focus(); return; }
     tripOp(async () => {
@@ -1552,7 +1559,14 @@ function tripView(d) {
 
   const guest = h('input', { type: 'text', maxlength: 30, placeholder: 'Add someone by name', 'aria-label': 'Name of the person to add', autocomplete: 'off' });
   const crew = h('div', { class: 'card' }, h('h2', { text: '👥 People' }),
-    d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: nameOf(m.mid) }), h('span', { class: 'hint', text: m.joined ? 'joined' : 'not joined yet' }))),
+    d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: nameOf(m.mid) }), h('span', { class: 'hint', text: m.joined ? 'joined' : 'not joined yet' }),
+      m.mid === d.me || (!d.trip.mine && m.joined) ? null : h('button', { type: 'button', class: 'btn small danger', style: { width: 'auto', marginTop: '0', flex: 'none' }, text: 'Remove', 'aria-label': `Remove ${m.name} from the trip`, onclick: () => confirmThen(`Remove ${m.name} from “${d.trip.name}”?`, () => tripOp(async () => {
+        await api('DELETE', `/api/trips/${d.trip.id}/guests?mid=${encodeURIComponent(m.mid)}`);
+        haptic('success');
+        toast(`Removed ${m.name}`);
+        await loadTrips();
+        paintTrips();
+      })) }))),
     h('form', { class: 'row', style: { marginTop: '8px' }, novalidate: true, onsubmit: ev => {
       ev.preventDefault();
       if (!guest.value.trim()) { guest.focus(); return; }
