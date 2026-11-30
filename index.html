@@ -21,11 +21,11 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
 <style>
   /* Colours come from the theme picker (see "theme" in the script). These are only first-paint fallbacks. */
   :root {
-    --bg: #f6f1f8; --card: #fff; --soft: #f0e9f3; --line: #e3d9e8; --raise: #fff;
-    --text: #24182b; --text2: #58485f; --hint: #776a7d;
-    --accent: #a43fc4; --accent-ink: #fff; --accent-soft: #f0dff6;
-    --hero-a: #a43fc4; --hero-b: #c9347f; --hero-ink: #fff;
-    --danger: #c93434; --shadow: 0 14px 34px -18px #5b3a6a66;
+    --bg: #f5efe0; --card: #fcf9f1; --soft: #efe6d3; --line: #e0d4bb; --raise: #fcf9f1;
+    --text: #3b2a1a; --text2: #6b5640; --hint: #8a7560;
+    --accent: #654321; --accent-ink: #fff; --accent-soft: #eadfc8;
+    --hero-a: #654321; --hero-b: #80583a; --hero-ink: #fff8ea;
+    --danger: #c93434; --shadow: 0 14px 34px -18px #65432166;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { -webkit-text-size-adjust: 100%; }
@@ -70,10 +70,11 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
 
   /* ---------- hero ---------- */
   .hero { position: relative; overflow: hidden; color: var(--hero-ink); background: linear-gradient(135deg, var(--hero-a), var(--hero-b)); }
-  .hero::before, .hero::after { content: ""; position: absolute; border-radius: 50%; background: currentColor; opacity: .1; pointer-events: none; }
-  .hero::before { width: 190px; height: 190px; right: -60px; top: -80px; }
-  .hero::after { width: 120px; height: 120px; right: 40px; bottom: -70px; }
-  .hero > * { position: relative; }
+  .hero::before, .hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60%; background: currentColor; pointer-events: none;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .hero::before { opacity: .12; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 22C33 8 67 38 100 22S167 8 200 20V60H0Z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 22C33 8 67 38 100 22S167 8 200 20V60H0Z'/%3E%3C/svg%3E"); }
+  .hero::after { opacity: .16; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 36C35 26 68 46 104 36S170 28 200 38V60H0Z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 36C35 26 68 46 104 36S170 28 200 38V60H0Z'/%3E%3C/svg%3E"); }
+  .hero > * { position: relative; z-index: 1; }
   .lab { font-size: 14px; font-weight: 700; opacity: .92; }
   .big { font-size: clamp(34px, 11.5vw, 52px); font-weight: 800; line-height: 1.08; letter-spacing: -.02em; margin: 2px 0 10px; overflow-wrap: anywhere; }
   .glass { position: relative; isolation: isolate; }
@@ -252,9 +253,9 @@ const CATS = [
 // The order categories are shown in (numbers are positions in CATS, starting at 0). Safe to reorder.
 const CAT_ORDER = [0, 7, 8, 1, 2, 3, 4, 5, 11, 9, 10, 6];
 // Theme presets: [id, name, colour angle 0-359].
-const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 135], ['ocean', 'Ocean', 235], ['indigo', 'Indigo', 275], ['grey', 'Grey', 255]];
+const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 135], ['ocean', 'Ocean', 235], ['coconut', 'Coconut', 60], ['grey', 'Grey', 255]];
 const CURRENCIES = ['SGD', 'MYR', 'IDR', 'THB', 'PHP', 'VND', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'INR'];
-const DEFAULTS = { preset: 'matcha', hue: 135, look: 'light', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
+const DEFAULTS = { preset: 'coconut', hue: 60, look: 'light', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
 const MAX_VALUE = 4096; // CloudStorage limit per item
 // Trips (shared costs with friends) need the Kaya trips server. Put its address here to switch the Trips tab on,
 // e.g. 'https://kayabudgetbot.your-name.workers.dev'. Leave empty and the app works as before, with no Trips tab.
@@ -493,6 +494,7 @@ function absorb(json) { // accept only known keys of the right type
   try {
     const o = JSON.parse(json);
     for (const k in DEFAULTS) if (typeof o[k] === typeof DEFAULTS[k]) set[k] = o[k];
+    if (set.preset === 'indigo') { set.preset = 'grape'; set.hue = 305; } // indigo theme was removed
   } catch {}
 }
 function saveSettings() {
@@ -527,6 +529,8 @@ function onWhite(C, H) { // strongest colour at this angle that white text still
 function themeTokens(H, dark, preset) {
   if (preset === 'berry') return pinkTokens(H, dark);
   if (preset === 'matcha') return sageTokens(H, dark);
+  if (preset === 'grape') return grapeTokens(H, dark);
+  if (preset === 'coconut') return coconutTokens(dark);
   const k = preset === 'grey' ? 0.1 : 1; // grey is the same palette with almost no colour
   const H2 = H >= 30 && H <= 110 ? H - 35 : H + 35; // second colour for the gradient card
   const c = (L, C, hue = H) => oklch(L, C * k, hue);
@@ -561,6 +565,30 @@ function sageTokens(H, dark) { // soft grey-green with dark text on it
   Object.assign(t, { accent: c(.75, .06), 'accent-ink': ink, 'hero-a': c(.84, .045), 'hero-b': c(.75, .06), 'hero-ink': ink });
   if (!dark) Object.assign(t, { bg: c(.968, .01), soft: c(.948, .016), line: c(.9, .022), 'accent-soft': c(.925, .03), shadow: `0 14px 34px -18px ${toHex(c(.55, .05))}66` });
   return t;
+}
+
+function grapeTokens(H, dark) { // light lavender #C0AFE2 for the filled parts, dark purple text on it
+  const lav = fromHex('#C0AFE2'), ink = fromHex('#3A2B5C');
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: lav, 'accent-ink': ink, 'hero-a': lav, 'hero-b': fromHex('#AD9BDB'), 'hero-ink': ink });
+  return t;
+}
+
+function coconutTokens(dark) { // beige surfaces with coconut-husk brown #654321
+  const x = fromHex;
+  return dark ? {
+    bg: x('#1F1812'), card: x('#2A2118'), soft: x('#33291E'), line: x('#43362A'), raise: x('#4D3E2F'),
+    text: x('#F3EAD8'), text2: x('#D9CBB3'), hint: x('#B09F85'),
+    accent: x('#D8BC8E'), 'accent-ink': x('#2A1D10'), 'accent-soft': x('#4A3A28'),
+    'hero-a': x('#654321'), 'hero-b': x('#7E5A33'), 'hero-ink': x('#FFF3DC'),
+    danger: '#ff9a9a', shadow: '0 14px 34px -18px #000000aa'
+  } : {
+    bg: x('#F5EFE0'), card: x('#FCF9F1'), soft: x('#EFE6D3'), line: x('#E0D4BB'), raise: x('#FCF9F1'),
+    text: x('#3B2A1A'), text2: x('#6B5640'), hint: x('#8A7560'),
+    accent: x('#654321'), 'accent-ink': WHITE, 'accent-soft': x('#EADFC8'),
+    'hero-a': x('#654321'), 'hero-b': x('#80583A'), 'hero-ink': x('#FFF8EA'),
+    danger: '#c93434', shadow: '0 14px 34px -18px #65432166'
+  };
 }
 
 function telegramTokens(dark) { // follow the colours of the person's Telegram theme
