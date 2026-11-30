@@ -1,0 +1,1785 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Expenses</title>
+<script>
+// Runs first, written in old-style code on purpose: if the app fails to start, say why on screen (phones have no error console).
+function showProblem(text) {
+  var box = document.getElementById('problem');
+  if (!box) { box = document.createElement('div'); box.id = 'problem'; box.setAttribute('role', 'alert'); (document.body || document.documentElement).appendChild(box); }
+  box.textContent = 'Something went wrong: ' + text;
+}
+window.addEventListener('error', function (e) {
+  if (!e.filename || e.filename.indexOf(location.origin) !== 0) return; // ignore other sites' scripts
+  showProblem(e.message + (e.lineno ? ' (line ' + e.lineno + ')' : ''));
+});
+window.addEventListener('unhandledrejection', function (e) { showProblem(String(e.reason && e.reason.message || e.reason)); });
+</script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  /* Colours come from the theme picker (see "theme" in the script). These are only first-paint fallbacks. */
+  :root {
+    --bg: #f5efe0; --card: #fcf9f1; --soft: #efe6d3; --line: #e0d4bb; --raise: #fcf9f1;
+    --text: #3b2a1a; --text2: #6b5640; --hint: #8a7560;
+    --accent: #654321; --accent-ink: #fff; --accent-soft: #eadfc8;
+    --hero-a: #654321; --hero-b: #80583a; --hero-ink: #fff8ea;
+    --danger: #c93434; --shadow: 0 14px 34px -18px #65432166;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; padding: 14px 14px 120px; min-height: 100vh; overflow-x: hidden;
+    font: 16px/1.35 ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); transition: background-color .25s; }
+  body.modal { overflow: hidden; }
+  #app { max-width: 520px; margin: 0 auto; }
+  [hidden] { display: none !important; }
+
+  .card { background: var(--card); border-radius: 26px; padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow); }
+  h2 { font-size: 15px; font-weight: 800; margin: 0 0 10px; }
+  .hint { color: var(--hint); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .grow { flex: 1; min-width: 0; }
+  .loading { opacity: .55; transition: opacity .15s; }
+  .empty { text-align: center; padding: 22px 8px; color: var(--text2); }
+  .empty .e { display: block; font-size: 34px; margin-bottom: 6px; }
+
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 10px 18px;
+    border-radius: 999px; font-weight: 800; background: var(--soft); color: var(--text); transition: transform .12s, opacity .2s; }
+  .btn:active, .tile:active, #nav button:active { transform: scale(.96); }
+  .btn.primary { width: 100%; min-height: 52px; font-size: 17px; background: var(--accent); color: var(--accent-ink); }
+  .btn.wide { width: 100%; }
+  .btn.small { min-height: 34px; padding: 4px 14px; font-size: 13px; }
+  .btn.danger { width: 100%; margin-top: 8px; background: none; color: var(--danger); }
+  .btn.round { width: 44px; padding: 0; font-size: 20px; flex: none; }
+  body.busy .btn.primary, body.busy .btn.danger { opacity: .55; pointer-events: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  input, select { font: inherit; color: inherit; width: 100%; min-width: 0; min-height: 48px; padding: 11px 14px; margin: 0;
+    border: 2px solid transparent; border-radius: 16px; background: var(--soft); outline: none; -webkit-appearance: none; appearance: none; }
+  input:focus, select:focus { border-color: var(--accent); }
+  input:focus-visible, select:focus-visible { outline: none; } /* the coloured border already shows focus */
+  input::placeholder { color: var(--hint); opacity: 1; }
+  input[type=date] { text-align: left; }
+  input::-webkit-date-and-time-value { text-align: left; }
+  select { padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 14px center; }
+  label.field { display: block; font-size: 13px; font-weight: 700; color: var(--text2); margin: 12px 0 6px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; overflow: hidden; color: var(--hero-ink); background: linear-gradient(135deg, var(--hero-a), var(--hero-b)); }
+  .hero::before, .hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60%; background: currentColor; pointer-events: none;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .hero::before { opacity: .12; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 22C33 8 67 38 100 22S167 8 200 20V60H0Z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 22C33 8 67 38 100 22S167 8 200 20V60H0Z'/%3E%3C/svg%3E"); }
+  .hero::after { opacity: .16; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 36C35 26 68 46 104 36S170 28 200 38V60H0Z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 60' preserveAspectRatio='none'%3E%3Cpath d='M0 36C35 26 68 46 104 36S170 28 200 38V60H0Z'/%3E%3C/svg%3E"); }
+  .hero > * { position: relative; z-index: 1; }
+  .lab { font-size: 14px; font-weight: 700; opacity: .92; }
+  .big { font-size: clamp(34px, 11.5vw, 52px); font-weight: 800; line-height: 1.08; letter-spacing: -.02em; margin: 2px 0 10px; overflow-wrap: anywhere; }
+  .glass { position: relative; isolation: isolate; }
+  .glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: currentColor; opacity: .18; }
+  .meter { height: 10px; border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
+  .meter i { display: block; height: 100%; min-width: 10px; border-radius: 999px; background: currentColor; transition: width .5s cubic-bezier(.2,.8,.2,1); }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .pill { border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+  .pill b { font-weight: 800; }
+  button.pill { min-height: 34px; }
+
+  /* ---------- add / edit form ---------- */
+  .amount { display: flex; align-items: center; gap: 6px; padding: 4px 16px; margin-bottom: 10px; border-radius: 20px;
+    background: var(--soft); border: 2px solid transparent; }
+  .amount:focus-within { border-color: var(--accent); }
+  .amount .cur { font-size: 22px; font-weight: 800; color: var(--hint); }
+  .amount input { border: 0; border-radius: 0; background: none; padding: 6px 0; font-size: 30px; font-weight: 800; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; padding: 8px 2px;
+    border-radius: 18px; border: 2px solid transparent; background: var(--soft); color: var(--text2); font-size: 11.5px; font-weight: 700;
+    transition: transform .12s, background-color .15s; }
+  .tile > span:last-child { max-width: 100%; overflow-wrap: anywhere; }
+  .catedit { display: flex; gap: 8px; margin-top: 10px; }
+  .catedit .emo { flex: none; width: 64px; text-align: center; font-size: 20px; padding-left: 4px; padding-right: 4px; }
+  .catbtns { display: flex; gap: 8px; margin-top: 8px; }
+  .catbtns .btn { flex: 1; }
+  .cathead { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; text-align: left; margin-bottom: 6px; }
+  .cathead .cattitle { flex: 1; font-size: 15px; font-weight: 800; }
+  .cathead .chev { color: var(--hint); font-size: 14px; width: 18px; text-align: center; }
+  .catstrip { display: flex; flex-wrap: wrap; gap: 4px 8px; width: 100%; text-align: left; font-size: 20px; line-height: 1.3; }
+  .tile .e { font-size: 22px; line-height: 1.15; }
+  .tile.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .form > input { margin-bottom: 10px; }
+  .when { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .when .btn { padding: 10px 12px; font-size: 13px; flex: none; }
+  .when input { flex: 1 1 150px; padding-left: 10px; padding-right: 8px; }
+  .when .btn.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+
+  /* ---------- lists ---------- */
+  .item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; text-align: left; border-radius: 14px; }
+  .ico { flex: none; width: 42px; height: 42px; border-radius: 14px; background: var(--soft); display: grid; place-items: center; font-size: 20px; }
+  .item .t, .item .hint { display: block; }
+  .item .t { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .amt { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .day { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; color: var(--text2); padding: 12px 0 2px; }
+  .day:first-child { padding-top: 0; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px; margin: 10px -2px 0; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; min-height: 36px; padding: 6px 12px; border-radius: 999px; background: var(--soft); color: var(--text2); font-size: 13px; font-weight: 700; }
+  .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+
+  /* ---------- segmented control ---------- */
+  .seg { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--soft); }
+  .seg button { flex: 1; min-height: 36px; padding: 0 6px; border-radius: 999px; font-size: 14px; font-weight: 800; color: var(--text2); white-space: nowrap; }
+  .seg button[aria-checked=true] { background: var(--raise); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+  .nav { margin: 10px 0 0; }
+  .nav strong { text-align: center; flex: 1; }
+
+  /* ---------- insights ---------- */
+  .delta { display: inline-block; border-radius: 999px; padding: 5px 12px; background: var(--soft); color: var(--text2); font-size: 13px; font-weight: 700; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .stat { background: var(--soft); border-radius: 18px; padding: 10px 12px; min-width: 0; }
+  .stat .l { font-size: 12px; font-weight: 700; color: var(--text2); }
+  .stat .v { font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+  .stat .s { font-size: 12px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plot { position: relative; margin-top: 12px; }
+  .plot svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+  .plot text { font-size: 10.5px; fill: var(--hint); font-variant-numeric: tabular-nums; }
+  .plot text.lbl { fill: var(--text2); font-weight: 700; font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+  .plot .grid { stroke: var(--line); stroke-width: 1; }
+  .plot .col { fill: var(--accent); transition: opacity .15s; transform-box: fill-box; transform-origin: center bottom; animation: grow .45s cubic-bezier(.2,.8,.2,1); }
+  .plot.has-sel .col { opacity: .38; }
+  .plot.has-sel .col.on { opacity: 1; }
+  .plot .hit { fill: transparent; outline: none; cursor: pointer; }
+  .plot .hit:focus-visible { stroke: var(--accent); stroke-width: 2; }
+  .plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .plot .area { fill: var(--accent); opacity: .1; }
+  .plot .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .plot .cross { stroke: var(--hint); stroke-width: 1; }
+  .plot .budget { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 4 4; }
+  .tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, -100%); white-space: nowrap;
+    padding: 6px 10px; border-radius: 12px; background: var(--text); color: var(--card); font-size: 12px; box-shadow: 0 6px 16px -6px rgba(0,0,0,.4); }
+  .tip b { display: block; font-size: 14px; }
+  .catrow { display: flex; gap: 12px; align-items: center; padding: 7px 0; }
+  .hbar { height: 10px; margin: 4px 0 3px; }
+  .hbar i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; transform-origin: left; animation: growx .45s cubic-bezier(.2,.8,.2,1); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 4px; }
+  caption { text-align: left; font-size: 13px; font-weight: 800; color: var(--text2); padding: 12px 0 2px; }
+  th { text-align: left; font-size: 12px; font-weight: 700; color: var(--hint); padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 4px; border-bottom: 1px solid var(--line); }
+  .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tfoot td { font-weight: 800; border-bottom: 0; }
+
+  /* ---------- settings ---------- */
+  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 6px; }
+  .sw { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text2); padding: 4px 0; border-radius: 14px; }
+  .sw .dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; box-shadow: 0 0 0 3px var(--card), 0 0 0 5px transparent; transition: box-shadow .15s; }
+  .sw[aria-checked=true] { color: var(--text); }
+  .sw[aria-checked=true] .dot { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--accent); }
+  input[type=range] { height: 16px; min-height: 0; padding: 0; border: 0; border-radius: 999px; margin: 8px 0 4px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+
+  /* ---------- trips ---------- */
+  .who { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+  .who .amt.plus { color: var(--accent); }
+  .who .amt.minus { color: var(--danger); }
+  .who input { flex: none; width: 118px; min-height: 42px; padding: 8px 12px; text-align: right; }
+  .wrapchips { flex-wrap: wrap; overflow: visible; margin-top: 0; }
+  .linkbox { padding: 10px 12px; border-radius: 14px; background: var(--soft); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 10px; user-select: all; -webkit-user-select: all; }
+  .sub { font-size: 13px; font-weight: 800; color: var(--text2); margin: 14px 0 4px; }
+  .stack > * + * { margin-top: 8px; }
+
+  /* ---------- bottom bar, sheet, toast ---------- */
+  #nav { position: fixed; z-index: 10; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: min(calc(100% - 24px), 496px); display: flex; gap: 4px; padding: 6px; border-radius: 28px; background: var(--card);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 30px -12px rgba(0,0,0,.35); }
+  #nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 7px 2px 6px; border-radius: 22px;
+    font-size: 11px; font-weight: 800; color: var(--hint); transition: transform .12s, background-color .15s; }
+  #nav .e { font-size: 20px; line-height: 1.2; filter: grayscale(.7); opacity: .7; }
+  #nav button[aria-selected=true] { background: var(--accent-soft); color: var(--text); }
+  #nav button[aria-selected=true] .e { filter: none; opacity: 1; }
+  body.kb #nav, body.modal #nav { display: none; }
+  #sheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); animation: fade .2s; }
+  .sheet-panel { width: min(100%, 520px); max-height: 94vh; overflow: auto; padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 28px 28px 0 0; background: var(--card); animation: up .26s cubic-bezier(.2,.8,.2,1); }
+  .sheet-panel h2 { font-size: 17px; margin: 0; }
+  .sheet-top { margin-bottom: 12px; }
+  #toast { position: fixed; z-index: 30; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 16px);
+    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 22px; background: var(--text); color: var(--card);
+    font-size: 14px; font-weight: 700; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.show.sticky { pointer-events: auto; cursor: pointer; }
+  body.kb #toast, body.modal #toast { bottom: 24px; }
+
+  #problem { position: fixed; z-index: 99; left: 12px; right: 12px; top: 12px; padding: 12px 14px; border-radius: 16px;
+    background: #b3261e; color: #fff; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+  .tab { animation: fadeup .22s ease-out; }
+  @keyframes fadeup { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes up { from { transform: translateY(100%); } }
+  @keyframes grow { from { transform: scaleY(0); } }
+  @keyframes growx { from { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<noscript><div class="card" style="margin: 0 0 12px"><strong>This screen cannot run here.</strong><br>Open the app from its web address or from the Telegram bot. Opening the file on its own (for example from Files or a chat attachment) only shows an empty shell.</div></noscript>
+<main id="app">
+  <section class="tab" id="tab-home" role="tabpanel" aria-label="Home">
+    <div id="homeHero"></div>
+    <div class="card" id="homeForm"><h2>Add an expense</h2></div>
+    <div class="card" id="homeRecent"></div>
+  </section>
+  <section class="tab" id="tab-insights" role="tabpanel" aria-label="Insights" hidden>
+    <div class="card" id="insControls"></div>
+    <div id="insBody"></div>
+  </section>
+  <section class="tab" id="tab-history" role="tabpanel" aria-label="History" hidden>
+    <div class="card" id="hisControls"></div>
+    <div class="card" id="hisBody"></div>
+  </section>
+  <section class="tab" id="tab-trips" role="tabpanel" aria-label="Trips" hidden></section>
+  <section class="tab" id="tab-settings" role="tabpanel" aria-label="Settings" hidden></section>
+</main>
+<nav id="nav" role="tablist" aria-label="Sections"></nav>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   Things you may want to edit
+   ===================================================================== */
+// Starting categories. People edit their own in Settings.
+// Saved expenses refer to categories by position, so entries are hidden when deleted, never removed.
+const CATS = [
+  ['🍜', 'Food'], ['🚌', 'Transport'], ['🛍', 'Shopping'], ['🏠', 'Bills'], ['🎮', 'Fun'], ['💊', 'Health'], ['📦', 'Other'],
+  ['☕', 'Drinks'], ['🛒', 'Groceries'], ['✈️', 'Travel'], ['🎁', 'Gifts'], ['💅', 'Self-care']
+];
+// The order categories are shown in (numbers are positions in CATS, starting at 0). Safe to reorder.
+const CAT_ORDER = [0, 7, 8, 1, 2, 3, 4, 5, 11, 9, 10, 6];
+// Theme presets: [id, name, colour angle 0-359].
+const PRESETS = [['grape', 'Grape', 305], ['berry', 'Berry', 355], ['coral', 'Coral', 35], ['matcha', 'Matcha', 135], ['ocean', 'Ocean', 235], ['coconut', 'Coconut', 60], ['grey', 'Grey', 255]];
+const CURRENCIES = ['SGD', 'MYR', 'IDR', 'THB', 'PHP', 'VND', 'USD', 'EUR', 'GBP', 'AUD', 'JPY', 'KRW', 'CNY', 'HKD', 'TWD', 'INR'];
+const DEFAULTS = { preset: 'coconut', hue: 60, look: 'light', budget: 0, cur: 'SGD', ws: 1, lastCat: 0, period: 'month', chart: 'bars' };
+const MAX_VALUE = 4096; // CloudStorage limit per item
+// Trips (shared costs with friends) need the Kaya trips server. Put its address here to switch the Trips tab on,
+// e.g. 'https://kayabudgetbot.your-name.workers.dev'. Leave empty and the app works as before, with no Trips tab.
+// Only trips are sent to that server. Personal expenses stay in each person's own Telegram storage.
+const API_URL = 'https://kayabudgetbot.audreygxy.workers.dev';
+const BOT_NAME = 'kayabudgetbot'; // used to build trip invite links
+
+/* =====================================================================
+   Telegram + storage (same saved format as version 1)
+   ===================================================================== */
+const tg = window.Telegram && window.Telegram.WebApp;
+const supports = v => !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v));
+const inTg = !!(tg && tg.initData);
+const useCloud = supports('6.9') && inTg;
+
+const cloud = (method, ...args) => new Promise((resolve, reject) =>
+  tg.CloudStorage[method](...args, (err, res) => err ? reject(new Error(err)) : resolve(res)));
+
+const store = useCloud ? {
+  keys: () => cloud('getKeys'),
+  getMany: keys => keys.length ? cloud('getItems', keys) : Promise.resolve({}),
+  set: (k, v) => cloud('setItem', k, v),
+  remove: k => cloud('removeItem', k)
+} : { // browser fallback for testing outside Telegram
+  keys: async () => Object.keys(localStorage),
+  getMany: async keys => Object.fromEntries(keys.map(k => [k, localStorage.getItem(k)])),
+  set: async (k, v) => localStorage.setItem(k, v),
+  remove: async k => localStorage.removeItem(k)
+};
+
+// Each month is split into chunks: m202611_0, m202611_1, ...   row = [id, cents, categoryIndex, day, note]
+const cache = new Map(); // 'YYYY-MM' -> rows
+const prefix = month => 'm' + month.replace('-', '') + '_';
+const chunkNo = k => Number(k.split('_')[1]);
+const keysOf = (keys, month) => keys.filter(k => k.startsWith(prefix(month))).sort((a, b) => chunkNo(a) - chunkNo(b));
+
+async function readMonths(months) {
+  const keys = await store.keys();
+  const per = months.map(m => keysOf(keys, m));
+  const flat = per.flat();
+  const values = flat.length ? await store.getMany(flat) : {};
+  months.forEach((m, i) => {
+    const byId = new Map(); // de-duplicates if an earlier save was interrupted
+    for (const k of per[i]) for (const row of JSON.parse(values[k] || '[]')) byId.set(row[0], row);
+    cache.set(m, [...byId.values()]);
+  });
+}
+
+function toChunks(rows) {
+  const chunks = [];
+  let current = [];
+  for (const row of rows) {
+    if (current.length && JSON.stringify([...current, row]).length > MAX_VALUE) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(row);
+  }
+  if (current.length) chunks.push(current);
+  return chunks.map(c => JSON.stringify(c));
+}
+
+async function saveMonth(month, rows) {
+  const old = keysOf(await store.keys(), month);
+  const chunks = toChunks(rows);
+  for (let i = 0; i < chunks.length; i++) await store.set(prefix(month) + i, chunks[i]);
+  for (const k of old) if (chunkNo(k) >= chunks.length) await store.remove(k);
+}
+
+// Always re-read the month right before changing it, so nothing saved elsewhere is overwritten.
+async function mutateMonth(month, change) {
+  await readMonths([month]);
+  const next = change(cache.get(month));
+  await saveMonth(month, next);
+  cache.set(month, next);
+}
+
+async function saveEdit(entry, target, row) {
+  const from = entry.date.slice(0, 7);
+  if (from === target) return mutateMonth(target, rows => rows.some(r => r[0] === row[0]) ? rows.map(r => r[0] === row[0] ? row : r) : [...rows, row]);
+  await mutateMonth(target, rows => [...rows.filter(r => r[0] !== row[0]), row]); // add to the new month first, then remove from the old
+  await mutateMonth(from, rows => rows.filter(r => r[0] !== row[0]));
+}
+
+// Storage actions run one at a time; failures are reported instead of being silently lost.
+let chain = Promise.resolve(), pending = 0;
+function op(action) {
+  pending++;
+  document.body.classList.add('busy');
+  const run = chain.then(action);
+  chain = run.catch(() => {});
+  return run.catch(e => {
+    cache.clear();
+    toast('Storage error: ' + (e && e.message || e) + '. Close and reopen the app.', true);
+  }).finally(() => { if (!--pending) document.body.classList.remove('busy'); });
+}
+
+async function entriesBetween(start, end) { // end is not included
+  const months = [];
+  for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d < end; d = addMonths(d, 1)) months.push(ym(d));
+  await op(async () => { const miss = months.filter(m => !cache.has(m)); if (miss.length) await readMonths(miss); });
+  const a = ymd(start), b = ymd(end), out = [];
+  for (const m of months) for (const r of cache.get(m) || []) {
+    const date = `${m}-${pad(r[3])}`;
+    if (date >= a && date < b) out.push({ id: r[0], cents: r[1], cat: r[2], date, note: r[4] || '' });
+  }
+  return out.sort((x, y) => y.date.localeCompare(x.date) || String(y.id).localeCompare(String(x.id)));
+}
+
+/* =====================================================================
+   Small helpers
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const k in props || {}) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k === 'style') Object.assign(n.style, v);
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'value' || k === 'hidden') n[k] = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  n.append(...kids.flat().filter(x => x != null && x !== false));
+  return n;
+}
+function s(tag, attrs, ...kids) { // SVG element
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs || {}) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+  n.append(...kids.flat().filter(x => x != null && x !== false));
+  return n;
+}
+const pad = n => String(n).padStart(2, '0');
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MO = MONTHS.map(m => m.slice(0, 3));
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const ym = d => ymd(d).slice(0, 7);
+const parseYmd = t => { const [y, m, d] = t.split('-').map(Number); return new Date(y, m - 1, d || 1); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
+const startOfWeek = d => addDays(d, -((d.getDay() - set.ws + 7) % 7));
+const dayCount = (a, b) => Math.round((b - a) / 864e5);
+const sum = list => list.reduce((t, e) => t + e.cents, 0);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const pct = (x, total) => { const p = total ? x / total * 100 : 0; return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; };
+const catE = i => (CATS[i] || ['❓'])[0];
+const catN = i => (CATS[i] || ['', 'Unknown'])[1];
+const order = () => [...CAT_ORDER.filter(i => CATS[i]), ...CATS.keys()].filter((v, i, a) => a.indexOf(v) === i);
+const isLive = i => !!CATS[i] && !CATS[i][2]; // third value 1 = deleted
+const liveCats = () => order().filter(isLive);
+function absorbCats(json) {
+  try {
+    const list = JSON.parse(json);
+    if (Array.isArray(list) && list.every(c => Array.isArray(c) && typeof c[0] === 'string' && typeof c[1] === 'string') && list.some(c => !c[2])) CATS.splice(0, CATS.length, ...list);
+  } catch {}
+}
+const longDay = d => `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
+function dayLabel(date) {
+  const t = today();
+  if (date === ymd(t)) return 'Today';
+  if (date === ymd(addDays(t, -1))) return 'Yesterday';
+  const d = parseYmd(date);
+  return longDay(d) + (d.getFullYear() === t.getFullYear() ? '' : ' ' + d.getFullYear());
+}
+
+let fmtMoney, curSymbol;
+const fmtCompact = new Intl.NumberFormat('en-SG', { notation: 'compact', maximumFractionDigits: 1 });
+function setCurrency() {
+  try { fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: set.cur, currencyDisplay: 'narrowSymbol' }); } // RM, ¥, ₱ ...
+  catch {
+    try { fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: set.cur }); } // older phones: no short symbols
+    catch { set.cur = 'SGD'; fmtMoney = new Intl.NumberFormat('en-SG', { style: 'currency', currency: 'SGD' }); }
+  }
+  curSymbol = (fmtMoney.formatToParts(0).find(p => p.type === 'currency') || {}).value || '$';
+  for (const n of document.querySelectorAll('.cur')) n.textContent = curSymbol;
+}
+const money = cents => fmtMoney.format(cents / 100);
+
+function parseCents(text) {
+  const t = text.trim().replace(',', '.');
+  if (!/^(\d{1,9}(\.\d{0,2})?|\.\d{1,2})$/.test(t)) return null;
+  const cents = Math.round(Number(t) * 100);
+  return cents > 0 ? cents : null;
+}
+
+const haptic = kind => { try { if (supports('6.1')) kind ? tg.HapticFeedback.notificationOccurred(kind) : tg.HapticFeedback.selectionChanged(); } catch {} };
+
+let toastTimer;
+function hideToast() { const t = $('toast'); t.classList.remove('show', 'sticky'); }
+function toast(message, sticky) {
+  const t = $('toast');
+  t.textContent = message;
+  t.classList.toggle('sticky', !!sticky);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, sticky ? 5000 : 2600); // error messages stay longer, but never forever
+}
+$('toast').addEventListener('click', hideToast); // tap the message to dismiss it
+document.addEventListener('pointerdown', e => { if ($('toast').classList.contains('sticky') && e.target !== $('toast')) hideToast(); }, true); // or tap anywhere else
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = h('textarea', { value: text, style: { position: 'fixed', opacity: 0 } });
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
+function toCsv(entries) {
+  const cell = t => {
+    if (/^[=+\-@]/.test(t)) t = "'" + t; // stop spreadsheet formula injection
+    return '"' + t.replace(/"/g, '""') + '"';
+  };
+  return ['date,category,amount,note', ...[...entries].reverse().map(e =>
+    [e.date, cell(`${catE(e.cat)} ${catN(e.cat)}`), (e.cents / 100).toFixed(2), cell(e.note)].join(','))].join('\n');
+}
+
+// One-of-many switch. Returns the element; call .set(value) to change what is shown as chosen.
+function seg(options, value, onChange, label) {
+  const el = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
+  el.set = v => { for (const b of el.children) b.setAttribute('aria-checked', b.dataset.v === String(v)); };
+  for (const [v, text] of options) el.append(h('button', { type: 'button', role: 'radio', 'data-v': v, text, onclick: () => { el.set(v); haptic(); onChange(v); } }));
+  el.set(value);
+  return el;
+}
+
+/* =====================================================================
+   Settings + theme
+   ===================================================================== */
+const set = { ...DEFAULTS };
+function absorb(json) { // accept only known keys of the right type
+  try {
+    const o = JSON.parse(json);
+    for (const k in DEFAULTS) if (typeof o[k] === typeof DEFAULTS[k]) set[k] = o[k];
+    if (set.preset === 'indigo') { set.preset = 'grape'; set.hue = 305; } // indigo theme was removed
+  } catch {}
+}
+function saveSettings() {
+  const json = JSON.stringify(set);
+  try { localStorage.setItem('settings', json); } catch {}
+  if (useCloud) op(() => store.set('settings', json));
+}
+
+// --- colour maths: build a whole palette from one colour angle, with readable contrast guaranteed ---
+const WHITE = [1, 1, 1], BLACK = [0, 0, 0];
+function oklch(L, C, H) { // -> linear RGB, chroma reduced until it fits the screen's range
+  for (let c = C; ; c -= 0.005) {
+    const a = Math.max(c, 0) * Math.cos(H * Math.PI / 180), b = Math.max(c, 0) * Math.sin(H * Math.PI / 180);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, t = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * t, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * t, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * t];
+    if (c <= 0 || rgb.every(v => v >= -0.0005 && v <= 1.0005)) return rgb.map(v => Math.min(1, Math.max(0, v)));
+  }
+}
+const enc = v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055, dec = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+const toHex = lin => '#' + lin.map(v => Math.round(enc(v) * 255).toString(16).padStart(2, '0')).join('');
+const fromHex = hex => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  return m && [0, 2, 4].map(i => dec(parseInt(m[1].slice(i, i + 2), 16) / 255));
+};
+const lum = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+const mix = (a, b, t) => a.map((v, i) => dec(enc(v) + (enc(b[i]) - enc(v)) * t)); // blended the way the eye sees it
+function onWhite(C, H) { // strongest colour at this angle that white text still reads on (4.5:1)
+  for (let L = 0.62; ; L -= 0.01) { const c = oklch(L, C, H); if (L < 0.3 || contrast(WHITE, c) >= 4.5) return c; }
+}
+
+function themeTokens(H, dark, preset) {
+  if (preset === 'berry') return pinkTokens(H, dark);
+  if (preset === 'matcha') return sageTokens(H, dark);
+  if (preset === 'grape') return grapeTokens(H, dark);
+  if (preset === 'coconut') return coconutTokens(dark);
+  const k = preset === 'grey' ? 0.1 : 1; // grey is the same palette with almost no colour
+  const H2 = H >= 30 && H <= 110 ? H - 35 : H + 35; // second colour for the gradient card
+  const c = (L, C, hue = H) => oklch(L, C * k, hue);
+  return dark ? {
+    bg: c(.19, .02), card: c(.245, .025), soft: c(.3, .03), line: c(.36, .03), raise: c(.42, .045),
+    text: c(.96, .01), text2: c(.84, .02), hint: c(.71, .025),
+    accent: c(.78, .14), 'accent-ink': c(.2, .04), 'accent-soft': c(.35, .07),
+    'hero-a': c(.5, .19), 'hero-b': c(.46, .18, H2), 'hero-ink': WHITE,
+    danger: '#ff9a9a', shadow: '0 14px 34px -18px #000000aa'
+  } : {
+    bg: c(.965, .022), card: c(.995, .004), soft: c(.945, .028), line: c(.9, .025), raise: c(.995, .004),
+    text: c(.25, .035), text2: c(.44, .03), hint: c(.54, .03),
+    accent: onWhite(.21 * k, H), 'accent-ink': WHITE, 'accent-soft': c(.93, .05),
+    'hero-a': onWhite(.21 * k, H), 'hero-b': onWhite(.2 * k, H2), 'hero-ink': WHITE,
+    danger: '#c93434', shadow: `0 14px 34px -18px ${toHex(c(.45, .1))}66`
+  };
+}
+
+function pinkTokens(H, dark) { // baby pink: pale fills with dark text on them
+  const c = (L, C, hue = H) => oklch(L, C, hue);
+  const ink = c(.33, .07);
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: c(.83, .085), 'accent-ink': ink, 'hero-a': c(.91, .05), 'hero-b': c(.86, .075), 'hero-ink': ink });
+  if (!dark) Object.assign(t, { bg: c(.98, .012), soft: c(.965, .018), line: c(.93, .025), 'accent-soft': c(.945, .03), shadow: `0 14px 34px -18px ${toHex(c(.7, .08))}66` });
+  return t;
+}
+
+function sageTokens(H, dark) { // soft grey-green with dark text on it
+  const c = (L, C) => oklch(L, C, H);
+  const ink = c(.27, .035);
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: c(.75, .06), 'accent-ink': ink, 'hero-a': c(.84, .045), 'hero-b': c(.75, .06), 'hero-ink': ink });
+  if (!dark) Object.assign(t, { bg: c(.968, .01), soft: c(.948, .016), line: c(.9, .022), 'accent-soft': c(.925, .03), shadow: `0 14px 34px -18px ${toHex(c(.55, .05))}66` });
+  return t;
+}
+
+function grapeTokens(H, dark) { // light lavender #C0AFE2 for the filled parts, dark purple text on it
+  const lav = fromHex('#C0AFE2'), ink = fromHex('#3A2B5C');
+  const t = themeTokens(H, dark);
+  Object.assign(t, { accent: lav, 'accent-ink': ink, 'hero-a': lav, 'hero-b': fromHex('#AD9BDB'), 'hero-ink': ink });
+  return t;
+}
+
+function coconutTokens(dark) { // beige surfaces with coconut-husk brown #654321
+  const x = fromHex;
+  return dark ? {
+    bg: x('#1F1812'), card: x('#2A2118'), soft: x('#33291E'), line: x('#43362A'), raise: x('#4D3E2F'),
+    text: x('#F3EAD8'), text2: x('#D9CBB3'), hint: x('#B09F85'),
+    accent: x('#D8BC8E'), 'accent-ink': x('#2A1D10'), 'accent-soft': x('#4A3A28'),
+    'hero-a': x('#654321'), 'hero-b': x('#7E5A33'), 'hero-ink': x('#FFF3DC'),
+    danger: '#ff9a9a', shadow: '0 14px 34px -18px #000000aa'
+  } : {
+    bg: x('#F5EFE0'), card: x('#FCF9F1'), soft: x('#EFE6D3'), line: x('#E0D4BB'), raise: x('#FCF9F1'),
+    text: x('#3B2A1A'), text2: x('#6B5640'), hint: x('#8A7560'),
+    accent: x('#654321'), 'accent-ink': WHITE, 'accent-soft': x('#EADFC8'),
+    'hero-a': x('#654321'), 'hero-b': x('#80583A'), 'hero-ink': x('#FFF8EA'),
+    danger: '#c93434', shadow: '0 14px 34px -18px #65432166'
+  };
+}
+
+function telegramTokens(dark) { // follow the colours of the person's Telegram theme
+  const p = tg && tg.themeParams || {};
+  const card = fromHex(p.section_bg_color || p.bg_color), text = fromHex(p.text_color), accent = fromHex(p.button_color);
+  if (!card || !text || !accent) return themeTokens(240, dark);
+  const ink = fromHex(p.button_text_color) || WHITE;
+  return {
+    bg: fromHex(p.secondary_bg_color) || mix(card, text, .06), card, soft: mix(card, text, .07), line: mix(card, text, .14), raise: dark ? mix(card, text, .2) : card,
+    text, text2: mix(text, card, .25), hint: fromHex(p.hint_color) || mix(text, card, .45),
+    accent, 'accent-ink': ink, 'accent-soft': mix(card, accent, .2),
+    'hero-a': accent, 'hero-b': mix(accent, BLACK, .28), 'hero-ink': ink,
+    danger: p.destructive_text_color || (dark ? '#ff9a9a' : '#c93434'), shadow: dark ? '0 14px 34px -18px #000000aa' : '0 14px 34px -18px #00000033'
+  };
+}
+
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const follow = inTg ? tg.colorScheme === 'dark' : darkQuery.matches;
+  const dark = set.preset === 'telegram' && inTg ? follow : set.look === 'dark' || (set.look === 'auto' && follow);
+  const t = set.preset === 'telegram' ? telegramTokens(dark) : themeTokens(set.hue, dark, set.preset);
+  const css = document.documentElement.style;
+  for (const k in t) css.setProperty('--' + k, typeof t[k] === 'string' ? t[k] : toHex(t[k]));
+  css.colorScheme = dark ? 'dark' : 'light';
+  try { // tint Telegram's own bars to match
+    const bg = toHex(t.bg);
+    if (supports('6.9')) { tg.setHeaderColor(bg); tg.setBackgroundColor(bg); }
+    if (supports('7.10')) tg.setBottomBarColor(bg);
+  } catch {}
+}
+
+/* =====================================================================
+   App state
+   ===================================================================== */
+const S = { tab: 'home', anchor: today(), hMonth: ym(today()), hQuery: '', hCat: -1 };
+const seq = { home: 0, ins: 0, his: 0 };
+
+/* =====================================================================
+   Add / edit form
+   ===================================================================== */
+function buildForm({ entry, onDone }) {
+  let cat = entry ? entry.cat : liveCats()[0]; // new expenses always start on the first category (Food)
+  const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: entry ? (entry.cents / 100).toFixed(2) : '' });
+  const note = h('input', { type: 'text', maxlength: 60, placeholder: 'Add a note (optional)', 'aria-label': 'Note', autocomplete: 'off', value: entry ? entry.note : '' });
+  const date = h('input', { type: 'date', 'aria-label': 'Date', required: true, value: entry ? entry.date : ymd(today()) });
+  const tiles = h('div', { class: 'tiles', role: 'radiogroup', 'aria-label': 'Category' });
+  const paintTiles = () => { for (const b of tiles.children) { const on = Number(b.dataset.i) === cat; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); } };
+  for (const i of order().filter(i => isLive(i) || i === cat)) tiles.append(h('button', { type: 'button', class: 'tile', role: 'radio', 'data-i': i, onclick: () => { cat = i; paintTiles(); haptic(); } },
+    h('span', { class: 'e', text: catE(i), 'aria-hidden': 'true' }), h('span', { text: catN(i) })));
+  paintTiles();
+
+  const quick = [['Today', 0], ['Yesterday', -1]].map(([text, back]) =>
+    h('button', { type: 'button', class: 'btn', text, onclick: () => { date.value = ymd(addDays(today(), back)); paintQuick(); haptic(); } }));
+  const paintQuick = () => quick.forEach((b, i) => b.classList.toggle('on', date.value === ymd(addDays(today(), -i))));
+  date.addEventListener('change', paintQuick);
+  paintQuick();
+
+  return h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const cents = parseCents(amount.value);
+    if (!cents) { toast('Enter an amount like 12.50'); amount.focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) { toast('Pick a date'); return; }
+    if (!CATS[cat]) { toast('Pick a category'); return; }
+    const row = [entry ? entry.id : Date.now().toString(36), cents, cat, Number(date.value.slice(8)), note.value.trim()];
+    const target = date.value.slice(0, 7);
+    op(async () => {
+      if (entry) await saveEdit(entry, target, row);
+      else await mutateMonth(target, rows => [...rows, row]);
+      haptic('success');
+      toast(`${entry ? 'Saved' : 'Added'} ${catE(cat)} ${money(cents)}`);
+      if (!entry) {
+        amount.value = note.value = '';
+        cat = liveCats()[0]; paintTiles(); // back to Food for the next one
+      }
+      if (onDone) onDone();
+      refresh();
+    });
+  } },
+    h('div', { class: 'amount' }, h('span', { class: 'cur', text: curSymbol, 'aria-hidden': 'true' }), amount),
+    tiles, note,
+    h('div', { class: 'when' }, quick, date),
+    h('button', { class: 'btn primary', type: 'submit', text: entry ? 'Save changes' : 'Add expense' }));
+}
+
+function expenseRow(e, withDate) {
+  return h('button', { type: 'button', class: 'item', 'aria-label': `${catN(e.cat)}, ${money(e.cents)}, ${dayLabel(e.date)}. Edit`, onclick: () => openSheet(e) },
+    h('span', { class: 'ico', text: catE(e.cat), 'aria-hidden': 'true' }),
+    h('span', { class: 'grow' },
+      h('span', { class: 't', text: e.note || catN(e.cat) }),
+      h('span', { class: 'hint', text: [e.note ? catN(e.cat) : '', withDate ? dayLabel(e.date) : ''].filter(Boolean).join(' · ') || 'Tap to edit' })),
+    h('span', { class: 'amt', text: money(e.cents) }));
+}
+
+/* ---------- edit sheet ---------- */
+let lastFocus;
+function openSheet(entry) {
+  if (syncCfg[tripOfRow(entry.id)]) return tripRowSheet(entry, tripOfRow(entry.id)); // a copy of a trip expense: changed in the trip, not here
+  lastFocus = document.activeElement;
+  const close = h('button', { type: 'button', class: 'btn round', 'aria-label': 'Close', text: '✕', onclick: closeSheet });
+  $('sheet').replaceChildren(h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit expense' },
+    h('div', { class: 'row sheet-top' }, h('h2', { text: 'Edit expense' }), close),
+    buildForm({ entry, onDone: closeSheet }),
+    h('button', { type: 'button', class: 'btn danger', text: 'Delete this expense', onclick: () => {
+      const go = ok => ok && op(async () => {
+        await mutateMonth(entry.date.slice(0, 7), rows => rows.filter(r => r[0] !== entry.id));
+        closeSheet();
+        toast('Deleted');
+        refresh();
+      });
+      if (supports('6.2')) tg.showConfirm('Delete this expense?', go);
+      else go(confirm('Delete this expense?'));
+    } })));
+  $('sheet').hidden = false;
+  document.body.classList.add('modal');
+  close.focus();
+  try { if (supports('6.1')) tg.BackButton.show(); } catch {}
+}
+function closeSheet() {
+  if ($('sheet').hidden) return;
+  $('sheet').hidden = true;
+  $('sheet').replaceChildren();
+  document.body.classList.remove('modal');
+  try { if (supports('6.1')) tg.BackButton.hide(); } catch {}
+  if (lastFocus && lastFocus.isConnected) lastFocus.focus();
+}
+
+/* =====================================================================
+   Home
+   ===================================================================== */
+async function renderHome() {
+  const my = ++seq.home, t = today();
+  const mStart = new Date(t.getFullYear(), t.getMonth(), 1), mEnd = addMonths(mStart, 1);
+  $('homeHero').classList.add('loading');
+  const all = await entriesBetween(addMonths(mStart, -1), mEnd);
+  if (my !== seq.home) return;
+  const spent = sum(all.filter(e => e.date >= ymd(mStart)));
+  const wStart = startOfWeek(t), tStr = ymd(t);
+  const todaySum = sum(all.filter(e => e.date === tStr));
+  const weekSum = sum(all.filter(e => e.date >= ymd(wStart) && e.date < ymd(addDays(wStart, 7))));
+
+  const hero = h('div', { class: 'card hero' }, h('div', { class: 'lab', text: `${MONTHS[t.getMonth()]} spending` }), h('div', { class: 'big', text: money(spent) }));
+  if (set.budget > 0) {
+    const left = set.budget - spent, daysLeft = dayCount(t, mEnd);
+    hero.append(
+      h('div', { class: 'meter glass', role: 'progressbar', 'aria-label': 'Budget used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.min(100, Math.round(spent / set.budget * 100)) },
+        h('i', { style: { width: Math.min(100, spent / set.budget * 100) + '%' } })),
+      h('div', { class: 'lab', text: left >= 0
+        ? `${money(left)} left of ${money(set.budget)} · about ${money(left / daysLeft)} a day`
+        : `⚠️ Over your ${money(set.budget)} budget by ${money(-left)}` }));
+  } else {
+    hero.append(h('button', { type: 'button', class: 'pill glass', text: '🎯 Set a monthly budget', onclick: () => { switchTab('settings'); $('budgetInput').focus(); } }));
+  }
+  hero.append(h('div', { class: 'pills' },
+    h('span', { class: 'pill glass' }, 'Today ', h('b', { text: money(todaySum) })),
+    h('span', { class: 'pill glass' }, 'This week ', h('b', { text: money(weekSum) }))));
+  $('homeHero').replaceChildren(hero);
+  $('homeHero').classList.remove('loading');
+
+  $('homeRecent').replaceChildren(
+    h('div', { class: 'row' }, h('h2', { text: 'Latest', style: { margin: 0 } }),
+      all.length ? h('button', { type: 'button', class: 'btn small', text: 'See all', onclick: () => switchTab('history') }) : null),
+    ...(all.length ? all.slice(0, 5).map(e => expenseRow(e, true))
+      : [h('div', { class: 'empty' }, h('span', { class: 'e', text: '🌱', 'aria-hidden': 'true' }), 'Nothing yet. Add your first expense above.')]));
+}
+
+/* =====================================================================
+   Insights (week / month / year, four ways to look at it)
+   ===================================================================== */
+function rangeOf(type, a) {
+  const day = d => ({ key: ymd(d), long: longDay(d) });
+  if (type === 'week') {
+    const st = startOfWeek(a), last = addDays(st, 6);
+    return { start: st, end: addDays(st, 7), prev: addDays(st, -7),
+      label: (st.getMonth() === last.getMonth() ? st.getDate() : `${st.getDate()} ${MO[st.getMonth()]}`) + ` – ${last.getDate()} ${MO[last.getMonth()]} ${last.getFullYear()}`,
+      buckets: Array.from({ length: 7 }, (_, i) => { const d = addDays(st, i); return { ...day(d), tick: WD[d.getDay()] }; }) };
+  }
+  if (type === 'year') {
+    const y = a.getFullYear();
+    return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1), prev: new Date(y - 1, 0, 1), label: String(y),
+      buckets: MONTHS.map((m, i) => ({ key: `${y}-${pad(i + 1)}`, long: `${m} ${y}`, tick: m[0] })) };
+  }
+  const st = new Date(a.getFullYear(), a.getMonth(), 1), end = addMonths(st, 1);
+  return { start: st, end, prev: addMonths(st, -1), label: `${MONTHS[st.getMonth()]} ${st.getFullYear()}`,
+    buckets: Array.from({ length: dayCount(st, end) }, (_, i) => ({ ...day(addDays(st, i)), tick: i % 7 ? '' : String(i + 1) })) };
+}
+
+function buildInsightsControls() {
+  $('insControls').append(
+    S.periodSeg = seg([['week', 'Week'], ['month', 'Month'], ['year', 'Year']], set.period, v => {
+      const R = rangeOf(set.period, S.anchor), t = today();
+      S.anchor = t >= R.start && t < R.end ? t : R.start;
+      set.period = v; saveSettings(); renderInsights();
+    }, 'Period'),
+    h('div', { class: 'row nav' },
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Earlier', text: '‹', onclick: () => { S.anchor = rangeOf(set.period, S.anchor).prev; renderInsights(); } }),
+      h('strong', { id: 'insLabel' }),
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Later', text: '›', onclick: () => { S.anchor = rangeOf(set.period, S.anchor).end; renderInsights(); } })));
+}
+
+async function renderInsights() {
+  const my = ++seq.ins, type = set.period, t = today();
+  const R = rangeOf(type, S.anchor), P = rangeOf(type, R.prev);
+  $('insLabel').textContent = R.label;
+  $('insBody').classList.add('loading');
+  const cur = await entriesBetween(R.start, R.end), prevAll = await entriesBetween(P.start, P.end);
+  if (my !== seq.ins) return;
+
+  // Compare like with like: for a period still running, only the days so far.
+  const isNow = t >= R.start && t < R.end;
+  const soFarEnd = t < R.start ? R.start : isNow ? addDays(t, 1) : R.end;
+  const days = dayCount(R.start, soFarEnd);
+  const soFar = cur.filter(e => e.date < ymd(soFarEnd));
+  const prevEnd = isNow && addDays(P.start, days) < P.end ? addDays(P.start, days) : P.end;
+  const before = sum(prevAll.filter(e => e.date < ymd(prevEnd)));
+  const total = sum(cur);
+
+  const B = R.buckets.map(b => ({ ...b, value: 0 }));
+  const at = new Map(B.map((b, i) => [b.key, i]));
+  for (const e of cur) { const i = at.get(type === 'year' ? e.date.slice(0, 7) : e.date); if (i != null) B[i].value += e.cents; }
+  const byCat = new Map();
+  for (const e of cur) { const c = byCat.get(e.cat) || { i: e.cat, sum: 0, count: 0 }; c.sum += e.cents; c.count++; byCat.set(e.cat, c); }
+  const cats = [...byCat.values()].sort((a, b) => b.sum - a.sum);
+
+  const summary = h('div', { class: 'card' }, h('div', { class: 'hint', text: 'Total spent' }), h('div', { class: 'big', text: money(total) }));
+  if (before > 0 && days > 0) {
+    const d = (sum(soFar) - before) / before, n = Math.round(Math.abs(d) * 100);
+    summary.append(h('span', { class: 'delta', text: (n ? `${d > 0 ? '↑' : '↓'} ${n}% ${d > 0 ? 'more' : 'less'} than ` : '→ Same as ') + (isNow ? `this time last ${type}` : `the ${type} before`) }));
+  }
+  if (!isNow) summary.append(' ', h('button', { type: 'button', class: 'btn small', text: 'Back to now', onclick: () => { S.anchor = today(); renderInsights(); } }));
+
+  const body = [summary];
+  if (!cur.length) {
+    body.push(h('div', { class: 'card empty' }, h('span', { class: 'e', text: '🫧', 'aria-hidden': 'true' }), 'No spending recorded for this period.'));
+  } else {
+    const biggest = cur.reduce((m, e) => e.cents > m.cents ? e : m);
+    const quiet = days - new Set(soFar.map(e => e.date)).size;
+    const stat = (l, v, sub) => h('div', { class: 'stat' }, h('div', { class: 'l', text: l }), h('div', { class: 'v', text: v }), h('div', { class: 's', text: sub }));
+    summary.append(h('div', { class: 'stats' },
+      stat('Daily average', days ? money(sum(soFar) / days) : '–', days ? `over ${plural(days, 'day')}` : 'not started yet'),
+      stat('Expenses', String(cur.length), `in ${plural(cats.length, 'category').replace('categorys', 'categories')}`),
+      stat('Biggest', money(biggest.cents), `${catE(biggest.cat)} ${biggest.note || catN(biggest.cat)}`),
+      stat('No-spend days', days ? String(quiet) : '–', days ? `out of ${days}` : 'not started yet')));
+
+    const per = type === 'year' ? 'month' : 'day';
+    const titles = { bars: `Spending per ${per}`, cats: 'Where it went', trend: 'Running total', table: 'The numbers' };
+    const plot = h('div', { class: 'plot' });
+    body.push(h('div', { class: 'card' },
+      h('h2', { text: titles[set.chart] || titles.bars }),
+      seg([['bars', type === 'year' ? 'Monthly' : 'Daily'], ['cats', 'Category'], ['trend', 'Trend'], ['table', 'Table']], set.chart,
+        v => { set.chart = v; saveSettings(); renderInsights(); }, 'Chart type'),
+      plot));
+    $('insBody').style.minHeight = $('insBody').offsetHeight + 'px'; // hold the height so the page does not jump while redrawing
+    $('insBody').replaceChildren(...body); // the chart needs its real width, so it is drawn after it is on the page
+    const cut = isNow ? at.get(type === 'year' ? ym(t) : ymd(t)) : B.length - 1;
+    if (set.chart === 'cats') chartCats(plot, cats, total);
+    else if (set.chart === 'trend') chartTrend(plot, B, cut, type === 'month' ? set.budget : 0);
+    else if (set.chart === 'table') chartTable(plot, cats, total, B, per);
+    else chartBars(plot, B);
+  }
+  if (!cur.length) $('insBody').replaceChildren(...body);
+  $('insBody').style.minHeight = '';
+  $('insBody').classList.remove('loading');
+}
+
+/* ---------- charts (drawn by hand, no library) ---------- */
+function niceTicks(max) {
+  const raw = (max || 1) / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  const top = Math.max(step, Math.ceil(max / step - 1e-9) * step), values = [];
+  for (let v = 0; v <= top + step / 2; v += step) values.push(v);
+  return { top, step, values };
+}
+
+// Shared frame: gridlines, value labels on the left, bucket labels underneath.
+function plotFrame(host, B, maxCents) {
+  const W = Math.max(240, host.clientWidth), H = 200, left = 40, right = W - 6, topY = 14, base = H - 24;
+  const ticks = niceTicks(maxCents / 100), slot = (right - left) / B.length;
+  const y = cents => base - (cents / 100 / ticks.top) * (base - topY);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'group' });
+  for (const v of ticks.values) {
+    svg.append(s('line', { class: 'grid', x1: left, x2: right, y1: y(v * 100), y2: y(v * 100) }),
+      s('text', { x: left - 6, y: y(v * 100) + 3.5, 'text-anchor': 'end' },
+        ticks.top >= 10000 ? fmtCompact.format(v) : v.toLocaleString('en-SG', { maximumFractionDigits: ticks.step < 1 ? 2 : 0 })));
+  }
+  B.forEach((b, i) => { if (b.tick) svg.append(s('text', { x: left + slot * (i + .5), y: H - 6, 'text-anchor': 'middle' }, b.tick)); });
+  host.append(svg);
+  return { svg, W, left, right, topY, base, slot, x: i => left + slot * (i + .5), y };
+}
+
+function showTip(host, x, y, strong, sub) {
+  let tip = host.querySelector('.tip');
+  if (!tip) host.append(tip = h('div', { class: 'tip' }));
+  tip.replaceChildren(h('b', { text: strong }), sub);
+  tip.hidden = false;
+  const w = tip.offsetWidth / 2;
+  tip.style.left = Math.min(host.clientWidth - w, Math.max(w, x)) + 'px';
+  tip.style.top = Math.max(tip.offsetHeight, y - 8) + 'px';
+}
+function clearPlot(host) {
+  host.classList.remove('has-sel');
+  const tip = host.querySelector('.tip');
+  if (tip) tip.hidden = true;
+  for (const n of host.querySelectorAll('.cross, .probe')) n.setAttribute('visibility', 'hidden');
+}
+
+function chartBars(host, B) {
+  const f = plotFrame(host, B, Math.max(...B.map(b => b.value)));
+  const w = Math.min(24, Math.max(3, f.slot - 2));
+  const peak = B.reduce((best, b, i) => b.value > B[best].value ? i : best, 0); // the one keyboard stop; arrow keys reach the rest
+  const pick = i => {
+    host.classList.add('has-sel');
+    for (const p of host.querySelectorAll('.col')) p.classList.toggle('on', Number(p.dataset.i) === i);
+    showTip(host, f.x(i), B[i].value ? Math.min(f.y(B[i].value), f.base - 2) : f.base, money(B[i].value), B[i].long);
+  };
+  B.forEach((b, i) => { // rounded top, square at the baseline
+    if (!b.value) return;
+    const x = f.x(i) - w / 2, top = Math.min(f.y(b.value), f.base - 2), r = Math.min(4, w / 2, f.base - top);
+    f.svg.append(s('path', { class: 'col', 'data-i': i, d: `M${x},${f.base}V${top + r}Q${x},${top} ${x + r},${top}H${x + w - r}Q${x + w},${top} ${x + w},${top + r}V${f.base}Z` }));
+  });
+  B.forEach((b, i) => { // touch / hover / keyboard target is the whole column slot, not just the bar
+    const hit = s('rect', { class: 'hit', x: f.left + f.slot * i, y: f.topY, width: f.slot, height: f.base - f.topY + 20, tabindex: i === peak ? 0 : -1, role: 'img', 'aria-label': `${b.long}: ${money(b.value)}` });
+    hit.addEventListener('keydown', e => {
+      const to = e.key === 'ArrowLeft' ? hit.previousElementSibling : e.key === 'ArrowRight' ? hit.nextElementSibling : null;
+      if (to && to.classList.contains('hit')) { e.preventDefault(); to.focus(); }
+    });
+    hit.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') pick(i); });
+    hit.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearPlot(host); });
+    hit.addEventListener('click', () => pick(i));
+    hit.addEventListener('focus', () => pick(i));
+    hit.addEventListener('blur', () => clearPlot(host));
+    f.svg.append(hit);
+  });
+}
+
+function chartTrend(host, B, cut, budget) {
+  let run = 0;
+  const cum = B.map(b => run += b.value), last = Math.max(0, Math.min(cut == null ? B.length - 1 : cut, B.length - 1));
+  const f = plotFrame(host, B, Math.max(cum[last], budget || 0));
+  const pts = cum.slice(0, last + 1).map((v, i) => [f.x(i), f.y(v)]);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('');
+  if (budget) f.svg.append(s('line', { class: 'budget', x1: f.left, x2: f.right, y1: f.y(budget), y2: f.y(budget) }),
+    s('text', { class: 'lbl', x: f.left + 4, y: f.y(budget) - 5 }, `Budget ${money(budget)}`));
+  if (pts.length > 1) f.svg.append(s('path', { class: 'area', d: `${d}L${pts[last][0].toFixed(1)},${f.base}L${pts[0][0].toFixed(1)},${f.base}Z` }), s('path', { class: 'line', d }));
+  const [ex, ey] = pts[last], flip = ex > f.left + 90;
+  let ly = Math.max(f.topY + 2, ey - 9);
+  if (budget && Math.abs(ly - 4 - f.y(budget)) < 10) ly = f.y(budget) + 16; // keep the end label clear of the budget line
+  const cross = s('line', { class: 'cross', y1: f.topY, y2: f.base, visibility: 'hidden' });
+  const probe = s('circle', { class: 'dot probe', r: 4.5, visibility: 'hidden' });
+  f.svg.append(cross, s('circle', { class: 'dot', cx: ex, cy: ey, r: 4.5 }),
+    s('text', { class: 'lbl', x: ex + (flip ? -9 : 9), y: ly, 'text-anchor': flip ? 'end' : 'start' }, money(cum[last])), probe);
+
+  let cur = last;
+  const pick = i => {
+    cur = Math.max(0, Math.min(last, i));
+    const [x, y] = pts[cur];
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    probe.setAttribute('cx', x); probe.setAttribute('cy', y); probe.setAttribute('visibility', 'visible');
+    showTip(host, x, y, money(cum[cur]), `by ${B[cur].long} (+${money(B[cur].value)})`);
+  };
+  const follow = e => pick(Math.round((e.clientX - host.getBoundingClientRect().left - f.left) / f.slot - .5));
+  const hit = s('rect', { class: 'hit', x: f.left, y: f.topY, width: f.right - f.left, height: f.base - f.topY + 20, tabindex: 0, role: 'img',
+    'aria-label': `Running total, ${money(cum[last])} by ${B[last].long}. Use the left and right arrow keys to read each point.` });
+  hit.addEventListener('pointermove', follow);
+  hit.addEventListener('pointerdown', follow);
+  hit.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') clearPlot(host); });
+  hit.addEventListener('focus', () => pick(cur));
+  hit.addEventListener('blur', () => clearPlot(host));
+  hit.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); pick(cur + (e.key === 'ArrowLeft' ? -1 : 1)); } });
+  f.svg.append(hit);
+}
+
+function chartCats(host, cats, total) { // ranked bars: one colour, longest first, so sizes compare at a glance
+  host.append(...cats.map(c => h('div', { class: 'catrow' },
+    h('span', { class: 'ico', text: catE(c.i), 'aria-hidden': 'true' }),
+    h('div', { class: 'grow' },
+      h('div', { class: 'row' }, h('strong', { text: catN(c.i) }), h('span', { class: 'amt', text: money(c.sum) })),
+      h('div', { class: 'hbar' }, h('i', { style: { width: Math.max(1.5, c.sum / cats[0].sum * 100) + '%' } })),
+      h('div', { class: 'hint', text: `${pct(c.sum, total)} of spending · ${plural(c.count, 'expense')}` })))));
+}
+
+function chartTable(host, cats, total, B, per) {
+  const th = (text, num) => h('th', { scope: 'col', class: num ? 'n' : null, text });
+  const td = (text, num) => h('td', { class: num ? 'n' : null, text });
+  host.append(
+    h('table', null, h('caption', { text: 'By category' }),
+      h('thead', null, h('tr', null, th('Category'), th('Count', 1), th('Amount', 1), th('Share', 1))),
+      h('tbody', null, cats.map(c => h('tr', null, td(`${catE(c.i)} ${catN(c.i)}`), td(String(c.count), 1), td(money(c.sum), 1), td(pct(c.sum, total), 1)))),
+      h('tfoot', null, h('tr', null, td('Total'), td(String(cats.reduce((n, c) => n + c.count, 0)), 1), td(money(total), 1), td('100%', 1)))),
+    h('table', null, h('caption', { text: `By ${per} (${per}s with spending)` }),
+      h('thead', null, h('tr', null, th(per === 'day' ? 'Day' : 'Month'), th('Amount', 1), th('Share', 1))),
+      h('tbody', null, B.filter(b => b.value).map(b => h('tr', null, td(b.long), td(money(b.value), 1), td(pct(b.value, total), 1))))));
+}
+
+/* =====================================================================
+   History
+   ===================================================================== */
+function buildHistoryControls() {
+  const move = n => { S.hMonth = ym(addMonths(parseYmd(S.hMonth + '-01'), n)); S.hCat = -1; renderHistory(); };
+  $('hisControls').append(
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Previous month', text: '‹', onclick: () => move(-1) }),
+      h('strong', { id: 'hisLabel', style: { flex: 1, textAlign: 'center' } }),
+      h('button', { type: 'button', class: 'btn round', 'aria-label': 'Next month', text: '›', onclick: () => move(1) })),
+    h('input', { type: 'search', placeholder: '🔎 Search notes and categories', 'aria-label': 'Search', autocomplete: 'off', style: { marginTop: '10px' },
+      oninput: e => { S.hQuery = e.target.value.trim().toLowerCase(); renderHistory(); } }),
+    h('div', { class: 'chips', id: 'hisChips', role: 'group', 'aria-label': 'Filter by category' }));
+}
+
+async function renderHistory() {
+  const my = ++seq.his, start = parseYmd(S.hMonth + '-01');
+  $('hisLabel').textContent = `${MONTHS[start.getMonth()]} ${start.getFullYear()}`;
+  $('hisBody').classList.add('loading');
+  const all = await entriesBetween(start, addMonths(start, 1));
+  if (my !== seq.his) return;
+
+  const used = order().filter(i => all.some(e => e.cat === i));
+  if (!used.includes(S.hCat)) S.hCat = -1;
+  const chip = (i, text) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(S.hCat === i), text, onclick: () => { S.hCat = i; haptic(); renderHistory(); } });
+  $('hisChips').replaceChildren(...(used.length > 1 ? [chip(-1, 'All'), ...used.map(i => chip(i, `${catE(i)} ${catN(i)}`))] : []));
+
+  const shown = all.filter(e => (S.hCat < 0 || e.cat === S.hCat) && (!S.hQuery || (e.note + ' ' + catN(e.cat)).toLowerCase().includes(S.hQuery)));
+  const out = [];
+  for (const date of [...new Set(shown.map(e => e.date))]) {
+    const list = shown.filter(e => e.date === date);
+    out.push(h('div', { class: 'day' }, h('span', { text: dayLabel(date) }), h('span', { class: 'amt', text: money(sum(list)) })), ...list.map(e => expenseRow(e)));
+  }
+  if (!shown.length) out.push(h('div', { class: 'empty' }, h('span', { class: 'e', text: all.length ? '🔍' : '🌱', 'aria-hidden': 'true' }),
+    all.length ? 'Nothing matches that search.' : 'No expenses this month.'));
+  if (all.length) out.push(
+    h('div', { class: 'hint', style: { margin: '14px 0 10px', textAlign: 'center' }, text: `${plural(shown.length, 'expense')} · ${money(sum(shown))}` }),
+    h('button', { type: 'button', class: 'btn wide', text: 'Copy month as CSV', onclick: async () => toast(await copyText(toCsv(all)) ? 'CSV copied' : 'Could not copy on this device') }));
+  $('hisBody').replaceChildren(...out);
+  $('hisBody').classList.remove('loading');
+}
+
+/* =====================================================================
+   Settings
+   ===================================================================== */
+let paintSettings = () => {};
+let paintCats = () => {};
+const MAX_CATS = 40; // including deleted ones; keeps the list within one storage item
+function rebuildHomeForm() { $('homeForm').replaceChildren(h('h2', { text: 'Add an expense' }), buildForm({})); }
+
+// Re-read before changing, so edits made on another device are kept.
+function changeCats(change, message) {
+  return op(async () => {
+    if (useCloud) absorbCats((await store.getMany(['categories'])).categories);
+    const next = CATS.map(c => [...c]);
+    const problem = change(next);
+    if (problem) { toast(problem); return false; }
+    const json = JSON.stringify(next);
+    if (json.length > MAX_VALUE) { toast('Too many categories'); return false; }
+    if (useCloud) await store.set('categories', json);
+    try { localStorage.setItem('categories', json); } catch {}
+    CATS.splice(0, CATS.length, ...next);
+    rebuildHomeForm();
+    paintCats();
+    haptic('success');
+    toast(message);
+    return true;
+  });
+}
+
+function buildCategoryCard() {
+  const box = h('div');
+  let editing = null; // position being edited, -1 for a new one
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const editor = i => {
+    const emoji = h('input', { class: 'emo', type: 'text', maxlength: 8, 'aria-label': 'Emoji', placeholder: '🏷️', autocomplete: 'off', value: i < 0 ? '' : CATS[i][0] });
+    const name = h('input', { type: 'text', maxlength: 14, 'aria-label': 'Category name', placeholder: 'Name', autocomplete: 'off', value: i < 0 ? '' : CATS[i][1] });
+    return h('form', { novalidate: true, onsubmit: async ev => {
+      ev.preventDefault();
+      const e = emoji.value.trim() || '🏷️', n = name.value.trim();
+      if (!n) { toast('Give it a name'); return; }
+      const ok = await changeCats(list => {
+        if (list.some((c, j) => j !== i && !c[2] && same(c[1], n))) return 'That name is already used';
+        if (i >= 0) { list[i] = [e, n]; return; }
+        const old = list.findIndex(c => c[2] && same(c[1], n)); // bring a deleted one back
+        if (old >= 0) list[old] = [e, n];
+        else if (list.length >= MAX_CATS) return 'Too many categories';
+        else list.push([e, n]);
+      }, i < 0 ? `Added ${e} ${n}` : `Saved ${e} ${n}`);
+      if (ok) { editing = null; paintCats(); }
+    } },
+      h('div', { class: 'catedit' }, emoji, name),
+      h('div', { class: 'catbtns' },
+        h('button', { type: 'submit', class: 'btn', text: i < 0 ? 'Add' : 'Save' }),
+        h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => { editing = null; paintCats(); } })),
+      i < 0 ? null : h('button', { type: 'button', class: 'btn danger', text: 'Delete category', onclick: () => {
+        const question = `Delete ${CATS[i][1]}? Past expenses keep this label.`;
+        const go = async ok => {
+          if (!ok) return;
+          if (await changeCats(list => {
+            if (list.filter(c => !c[2]).length < 2) return 'Keep at least one category';
+            list[i] = [list[i][0], list[i][1], 1];
+          }, 'Category deleted')) { editing = null; paintCats(); }
+        };
+        if (supports('6.2')) tg.showConfirm(question, go);
+        else go(confirm(question));
+      } }));
+  };
+  let open = false; // starts collapsed to keep Settings short
+  const toggle = () => { open = !open; if (!open) editing = null; paintCats(); };
+  const head = h('button', { type: 'button', class: 'cathead', onclick: toggle });
+  paintCats = () => {
+    head.setAttribute('aria-expanded', String(open));
+    head.replaceChildren(
+      h('span', { class: 'cattitle', text: '🗂 Categories' }),
+      h('span', { class: 'hint', text: String(liveCats().length) }),
+      h('span', { class: 'chev', text: open ? '▴' : '▾', 'aria-hidden': 'true' }));
+    if (!open) {
+      box.replaceChildren(h('button', { type: 'button', class: 'catstrip', 'aria-label': 'Show categories', onclick: toggle },
+        ...liveCats().map(i => h('span', { text: CATS[i][0], 'aria-hidden': 'true' }))));
+      return;
+    }
+    box.replaceChildren(
+      ...liveCats().map(i => editing === i ? editor(i) : h('button', { type: 'button', class: 'item', 'aria-label': `Edit ${CATS[i][1]}`, onclick: () => { editing = i; paintCats(); } },
+        h('span', { class: 'ico', text: CATS[i][0], 'aria-hidden': 'true' }),
+        h('span', { class: 'grow' }, h('span', { class: 't', text: CATS[i][1] })),
+        h('span', { class: 'hint', text: 'Edit' }))),
+      editing === -1 ? editor(-1) : h('button', { type: 'button', class: 'btn wide', text: '＋ Add category', style: { marginTop: '10px' }, onclick: () => { editing = -1; paintCats(); } }));
+  };
+  paintCats();
+  return h('div', { class: 'card' }, head, box);
+}
+function buildSettings() {
+  const themeChanged = save => { applyTheme(); paintSettings(); if (save) saveSettings(); };
+  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Theme colour' });
+  const swatch = (id, name, background, glyph) => swatches.append(h('button', { type: 'button', class: 'sw', role: 'radio', 'data-id': id, onclick: () => {
+    const p = PRESETS.find(x => x[0] === id);
+    set.preset = id;
+    if (p) set.hue = p[2];
+    haptic(); themeChanged(true);
+  } }, h('span', { class: 'dot', style: { background }, text: glyph || '', 'aria-hidden': 'true' }), h('span', { text: name })));
+  for (const [id, name, hue] of PRESETS) { const t = themeTokens(hue, false, id); swatch(id, name, `linear-gradient(135deg, ${toHex(t['hero-a'])}, ${toHex(t['hero-b'])})`); }
+  swatch('telegram', 'Telegram', 'linear-gradient(135deg, #37aee2, #1e88c8)', '✈️');
+
+  const stops = Array.from({ length: 13 }, (_, i) => toHex(onWhite(.21, i * 30))).join(', ');
+  const hue = h('input', { type: 'range', min: 0, max: 359, step: 1, 'aria-label': 'Custom colour', style: { background: `linear-gradient(90deg, ${stops})` },
+    oninput: () => { set.preset = 'custom'; set.hue = Number(hue.value); themeChanged(false); }, onchange: () => saveSettings() });
+  const mode = seg([['light', 'Light'], ['dark', 'Dark'], ['auto', 'Auto']], set.look, v => { set.look = v; themeChanged(true); }, 'Light or dark');
+  const modeRow = h('div', null, h('label', { class: 'field', text: 'Light or dark' }), mode);
+
+  const budget = h('input', { id: 'budgetInput', type: 'text', inputmode: 'decimal', placeholder: 'No budget', 'aria-label': 'Monthly budget', autocomplete: 'off',
+    onchange: () => {
+      const cents = budget.value.trim() ? parseCents(budget.value) : 0;
+      if (cents == null) { toast('Enter a budget like 800'); return; }
+      set.budget = cents; saveSettings();
+      toast(cents ? `Budget set to ${money(cents)} a month` : 'Budget removed');
+    } });
+  const currency = h('select', { 'aria-label': 'Currency', onchange: () => { set.cur = currency.value; setCurrency(); saveSettings(); } },
+    CURRENCIES.map(c => h('option', { value: c, text: c })));
+  const week = seg([['1', 'Monday'], ['0', 'Sunday']], set.ws, v => { set.ws = Number(v); saveSettings(); }, 'Week starts on');
+
+  let ready = null; // CSV text prepared but not yet copied
+  const copyAll = h('button', { type: 'button', class: 'btn wide', text: 'Copy everything as CSV', onclick: async () => {
+    const finish = async () => {
+      const ok = await copyText(ready.csv);
+      if (ok) { toast(`Copied ${plural(ready.count, 'expense')}`); ready = null; copyAll.textContent = 'Copy everything as CSV'; }
+      return ok;
+    };
+    if (ready) { if (!await finish()) toast('Could not copy on this device'); return; }
+    op(async () => {
+      const months = [...new Set((await store.keys()).filter(k => /^m\d{6}_\d+$/.test(k)).map(k => `${k.slice(1, 5)}-${k.slice(5, 7)}`))].sort();
+      if (!months.length) { toast('Nothing to copy yet'); return; }
+      await readMonths(months);
+      const all = entriesFromCache(months);
+      ready = { csv: toCsv(all), count: all.length };
+      if (!await finish()) copyAll.textContent = `Ready: tap again to copy ${plural(all.length, 'expense')}`; // some phones only copy right after a tap
+    });
+  } });
+
+  paintSettings = () => {
+    for (const b of swatches.children) b.setAttribute('aria-checked', b.dataset.id === set.preset);
+    hue.value = set.hue;
+    mode.set(set.look);
+    modeRow.hidden = set.preset === 'telegram' && inTg;
+    budget.value = set.budget ? (set.budget / 100).toFixed(2).replace(/\.00$/, '') : '';
+    currency.value = set.cur;
+    week.set(set.ws);
+  };
+
+  $('tab-settings').append(
+    buildCategoryCard(),
+    h('div', { class: 'card' }, h('h2', { text: '🎨 Theme' }), swatches,
+      h('label', { class: 'field', text: 'Or mix your own colour' }), hue, modeRow),
+    h('div', { class: 'card' }, h('h2', { text: '🎯 Monthly budget' }),
+      h('div', { class: 'amount', style: { marginBottom: '6px' } }, h('span', { class: 'cur', text: curSymbol, 'aria-hidden': 'true' }), budget),
+      h('div', { class: 'hint', text: 'Shows how much is left on the home screen. Leave empty for no budget.' })),
+    h('div', { class: 'card' }, h('h2', { text: '⚙️ Preferences' }),
+      h('label', { class: 'field', text: 'Currency', style: { marginTop: 0 } }), currency,
+      h('label', { class: 'field', text: 'Week starts on' }), week),
+    h('div', { class: 'card' }, h('h2', { text: '📦 Your data' }),
+      h('div', { class: 'hint', style: { marginBottom: '10px' }, text: useCloud
+        ? 'Saved in your own Telegram cloud storage, so it follows you across your devices.'
+        : 'Opened outside Telegram: saved in this browser only.' }),
+      copyAll));
+  paintSettings();
+}
+function entriesFromCache(months) {
+  const out = [];
+  for (const m of months) for (const r of cache.get(m) || []) out.push({ id: r[0], cents: r[1], cat: r[2], date: `${m}-${pad(r[3])}`, note: r[4] || '' });
+  return out.sort((x, y) => y.date.localeCompare(x.date) || String(y.id).localeCompare(String(x.id)));
+}
+
+/* =====================================================================
+   Trips: shared costs with friends. The only part of the app that talks to a server.
+   ===================================================================== */
+const tripsOn = !!API_URL && inTg;
+const T = { list: null, id: null, data: null, join: null }; // id = the open trip; data = its contents; join = shown instead when not a member yet
+
+async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch(API_URL.replace(/\/+$/, '') + path, {
+      method,
+      headers: { Authorization: 'tma ' + tg.initData, ...(body ? { 'Content-Type': 'application/json' } : {}) }, // Telegram's signed launch data proves who this is
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch { throw new Error('no connection. Check your internet and try again'); }
+  const reply = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(reply.error || 'the server replied ' + res.status), { status: res.status });
+  return reply;
+}
+// Runs one trips action; shows what went wrong instead of failing silently. Resolves to true when it worked.
+function tripOp(action) {
+  pending++;
+  document.body.classList.add('busy');
+  return action().then(() => true, e => { toast('Trips: ' + (e && e.message || e), true); return false; })
+    .finally(() => { if (!--pending) document.body.classList.remove('busy'); });
+}
+
+const tripFmts = new Map(); // each trip has its own currency
+function tripFmt(cur) {
+  if (!tripFmts.has(cur)) {
+    let f;
+    try { f = new Intl.NumberFormat('en-SG', { style: 'currency', currency: cur, currencyDisplay: 'narrowSymbol' }); }
+    catch { try { f = new Intl.NumberFormat('en-SG', { style: 'currency', currency: cur }); } catch { f = fmtMoney; } }
+    tripFmts.set(cur, f);
+  }
+  return tripFmts.get(cur);
+}
+const people = n => `${n} ${n === 1 ? 'person' : 'people'}`;
+const confirmThen = (question, go) => { if (supports('6.2')) tg.showConfirm(question, ok => ok && go()); else if (confirm(question)) go(); };
+
+// Who is up and who is down, and the fewest payments that settle everything.
+function tripMath(d) {
+  const bal = new Map(d.members.map(m => [m.mid, 0]));
+  let spent = 0;
+  for (const it of d.items) {
+    bal.set(it.paid_by, (bal.get(it.paid_by) || 0) + it.cents);
+    for (const mid in it.shares) bal.set(Number(mid), (bal.get(Number(mid)) || 0) - it.shares[mid]);
+    if (it.kind !== 'pay') spent += it.cents;
+  }
+  const owes = [...bal].filter(([, v]) => v < 0).map(([mid, v]) => ({ mid, v: -v })).sort((a, b) => b.v - a.v);
+  const gets = [...bal].filter(([, v]) => v > 0).map(([mid, v]) => ({ mid, v })).sort((a, b) => b.v - a.v);
+  const pays = [];
+  for (let i = 0, j = 0; i < owes.length && j < gets.length;) {
+    const cents = Math.min(owes[i].v, gets[j].v);
+    pays.push({ from: owes[i].mid, to: gets[j].mid, cents });
+    if (!(owes[i].v -= cents)) i++;
+    if (!(gets[j].v -= cents)) j++;
+  }
+  return { bal, spent, pays };
+}
+function splitEvenly(cents, mids) { // leftover cents go to the first people, so it always adds up
+  const base = Math.floor(cents / mids.length), extra = cents - base * mids.length;
+  return Object.fromEntries(mids.map((mid, i) => [mid, base + (i < extra ? 1 : 0)]));
+}
+
+/* ---------- copying my share of a trip into my own expenses (each person switches it on per trip) ---------- */
+// Kept only in the person's own storage, never sent to the server:  { tripId: { rate, cat, cur, name, months } }
+//   rate = how many of the trip's currency make 1 of my own currency (1 when they are the same)
+//   cur = my own currency when the rate was set;  months = where my copies currently sit
+const syncCfg = {};
+function absorbSync(json) {
+  let o;
+  try { o = JSON.parse(json); } catch { return; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+  for (const k in syncCfg) delete syncCfg[k];
+  for (const id in o) {
+    const c = o[id];
+    if (/^[a-z0-9]{14}$/.test(id) && c && c.rate > 0 && Number.isInteger(c.cat) && typeof c.cur === 'string')
+      syncCfg[id] = { rate: c.rate, cat: c.cat, cur: c.cur, name: String(c.name || 'a trip'), months: Array.isArray(c.months) ? c.months.filter(m => /^\d{4}-\d{2}$/.test(m)) : [] };
+  }
+}
+async function writeSync() {
+  const json = JSON.stringify(syncCfg);
+  try { localStorage.setItem('tripsync', json); } catch {}
+  if (useCloud) await store.set('tripsync', json);
+}
+// A copy's id carries the trip and the trip expense it mirrors, so it is updated in place and never doubled.
+const tripRowId = (tripId, itemId) => `~${tripId}~${itemId}`;
+const tripOfRow = id => { const m = /^~([a-z0-9]{14})~/.exec(String(id)); return m ? m[1] : ''; };
+
+// Makes my own expenses match my share of this trip. Run inside op(). Resolves to true when something changed.
+async function syncTrip(d) {
+  const id = d.trip.id, cfg = syncCfg[id];
+  if (!cfg || cfg.cur !== set.cur) return false; // my currency changed since the rate was set: wait until it is set again
+  const want = new Map(); // month -> rows
+  for (const it of d.items) {
+    const share = it.kind === 'expense' ? it.shares[d.me] || 0 : 0; // pay-backs between friends are not spending
+    if (!share) continue;
+    const month = it.day.slice(0, 7);
+    const row = [tripRowId(id, it.id), Math.max(1, Math.round(share / cfg.rate)), cfg.cat, Number(it.day.slice(8)), (it.note ? `${d.trip.name}: ${it.note}` : d.trip.name).slice(0, 60)];
+    want.set(month, [...(want.get(month) || []), row]);
+  }
+  const months = [...new Set([...cfg.months, ...want.keys()])];
+  const sorted = rows => JSON.stringify([...rows].sort((a, b) => a[0] < b[0] ? -1 : 1));
+  let changed = false;
+  if (months.length) await readMonths(months);
+  for (const m of months) {
+    const now = cache.get(m) || [], wanted = want.get(m) || [];
+    if (sorted(now.filter(r => tripOfRow(r[0]) === id)) === sorted(wanted)) continue; // already right: no write
+    const next = [...now.filter(r => tripOfRow(r[0]) !== id), ...wanted];
+    await saveMonth(m, next);
+    cache.set(m, next);
+    changed = true;
+  }
+  const keep = [...want.keys()].sort();
+  if (JSON.stringify(keep) !== JSON.stringify(cfg.months)) { cfg.months = keep; await writeSync(); }
+  return changed;
+}
+// Switching off: take my copies out again. Run inside op().
+async function dropCopies(tripId) {
+  const cfg = syncCfg[tripId];
+  if (!cfg) return;
+  if (cfg.months.length) await readMonths(cfg.months);
+  for (const m of cfg.months) {
+    const now = cache.get(m) || [], next = now.filter(r => tripOfRow(r[0]) !== tripId);
+    if (next.length !== now.length) { await saveMonth(m, next); cache.set(m, next); }
+  }
+  delete syncCfg[tripId];
+  await writeSync();
+}
+// On opening the app: bring every switched-on trip up to date, quietly. A trip that is gone stops being copied; what was copied stays as ordinary expenses.
+let syncingAll = false;
+async function syncAllTrips() {
+  if (syncingAll || !tripsOn) return;
+  syncingAll = true;
+  let changed = false;
+  try {
+    for (const id of Object.keys(syncCfg)) {
+      let d = null, gone = false;
+      try { d = await api('GET', '/api/trips/' + id); gone = !!d.join; } catch (e) { gone = e.status === 404; d = null; } // offline: try again next time
+      if (gone) { delete syncCfg[id]; await op(writeSync); changed = true; }
+      else if (d) changed = (await op(() => syncTrip(d))) || changed;
+    }
+  } finally { syncingAll = false; }
+  if (changed && S.tab !== 'trips') refresh();
+}
+
+// Today's market rate from a free public feed: how many `to` for 1 `from`. Only the two currency codes are sent. null when it cannot be found.
+async function fetchRate(from, to) {
+  const get = async url => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 6000);
+    try { const r = await fetch(url, { signal: stop.signal }); return r.ok ? await r.json() : null; } catch { return null; } finally { clearTimeout(timer); }
+  };
+  const a = await get(`https://open.er-api.com/v6/latest/${from}`);
+  let rate = a && a.rates && a.rates[to];
+  if (!(rate > 0)) { // second source, in case the first is down
+    const b = await get(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${from.toLowerCase()}.json`);
+    rate = b && b[from.toLowerCase()] && b[from.toLowerCase()][to.toLowerCase()];
+  }
+  return rate > 0 ? Number(Number(rate).toPrecision(6)) : null;
+}
+
+function syncCard(d) {
+  const id = d.trip.id, cfg = syncCfg[id], foreign = d.trip.cur !== set.cur;
+  return h('div', { class: 'card' }, h('h2', { text: '🔁 My own expenses' }),
+    cfg ? [
+      h('div', { class: 'hint', text: cfg.cur !== set.cur ? '⚠️ Your own currency changed since this was set up, so copying is paused. Tap Change to set the rate again.'
+        : `On: your share of this trip is copied into your own expenses under ${catE(cfg.cat)} ${catN(cfg.cat)}${foreign ? `, at 1 ${set.cur} = ${cfg.rate} ${d.trip.cur}` : ''}.` }),
+      h('div', { class: 'catbtns' },
+        h('button', { type: 'button', class: 'btn', text: 'Change', onclick: () => syncSheet(d) }),
+        h('button', { type: 'button', class: 'btn', text: 'Switch off', onclick: () => confirmThen('Take this trip out of your own expenses again?', () =>
+          op(() => dropCopies(id)).then(() => { toast('Switched off'); paintTrips(); })) }))
+    ] : [
+      h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Copy your share of this trip into your own expenses, so it counts in your budget and insights. Only you see your own expenses.' }),
+      h('button', { type: 'button', class: 'btn wide', text: 'Add my share to my own expenses', onclick: () => syncSheet(d) })
+    ]);
+}
+function syncSheet(d) {
+  const id = d.trip.id, old = syncCfg[id], foreign = d.trip.cur !== set.cur;
+  const live = liveCats(), travel = live.find(i => catN(i).toLowerCase() === 'travel');
+  const cat = h('select', { 'aria-label': 'Category' }, live.map(i => h('option', { value: i, text: `${catE(i)} ${catN(i)}` })));
+  cat.value = old && live.includes(old.cat) ? old.cat : travel != null ? travel : live[0];
+  const rate = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'e.g. 115.2', 'aria-label': `How many ${d.trip.cur} for 1 ${set.cur}`, autocomplete: 'off',
+    value: old && old.cur === set.cur && foreign ? String(old.rate) : '' });
+  const info = h('div', { class: 'hint', style: { margin: '6px 0 8px' }, role: 'status', text: 'Use the rate you actually got, or today\'s market rate.' });
+  const lookUp = async typedOver => {
+    info.textContent = 'Looking up today\'s market rate…';
+    const found = await fetchRate(set.cur, d.trip.cur);
+    if (!rate.isConnected) return; // sheet was closed meanwhile
+    if (!found) info.textContent = 'Could not look up the rate right now. Type it in yourself.';
+    else if (typedOver || !rate.value.trim()) { rate.value = String(found); info.textContent = 'Today\'s market rate is filled in. Type over it with the rate you actually got, if you like.'; }
+    else info.textContent = `Today's market rate is ${found}.`; // they started typing: leave their number alone
+  };
+  sheet('My own expenses', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const value = foreign ? Number(rate.value.trim().replace(',', '.')) : 1;
+    if (!(value > 0) || !isFinite(value)) { toast('Enter the rate as a number, like 115.2'); rate.focus(); return; }
+    const next = { rate: value, cat: Number(cat.value), cur: set.cur, name: d.trip.name, months: old ? old.months : [] };
+    if (JSON.stringify({ ...syncCfg, [id]: next }).length > MAX_VALUE) { toast('Too many trips are being copied. Switch one off first.'); return; }
+    syncCfg[id] = next;
+    closeSheet();
+    op(async () => { await writeSync(); await syncTrip(d); }).then(() => { haptic('success'); toast(old ? 'Updated' : 'Your share is now in your own expenses'); paintTrips(); });
+  } },
+    h('div', { class: 'hint', style: { marginBottom: '4px' }, text: 'Your share of each expense in this trip is copied into your own expenses and kept up to date. Pay-backs are left out. It refreshes when you open the app.' }),
+    h('label', { class: 'field', text: 'Put it under' }), cat,
+    foreign ? [
+      h('label', { class: 'field', text: `1 ${set.cur} = how many ${d.trip.cur}?` }), rate, info,
+      h('button', { type: 'button', class: 'btn small', style: { marginBottom: '12px' }, text: 'Use today\'s market rate', onclick: () => lookUp(true) })
+    ] : h('div', { style: { height: '12px' } }),
+    h('button', { class: 'btn primary', type: 'submit', text: old ? 'Save' : 'Switch on' })));
+  if (foreign && !rate.value) lookUp(false);
+}
+// Tapping one of these copies in Home or History: it is managed by its trip, so point there instead of editing.
+function tripRowSheet(entry, tripId) {
+  sheet('From a trip', h('div', { class: 'stack' },
+    h('div', { text: `This is your share of “${syncCfg[tripId].name}” (${money(entry.cents)}). It is kept up to date from the trip, so change it there.` }),
+    h('button', { type: 'button', class: 'btn primary', text: 'Open the trip', onclick: () => { closeSheet(); T.id = tripId; T.data = T.join = null; switchTab('trips'); } })));
+}
+
+async function loadTrips() {
+  if (T.id) {
+    const got = await api('GET', '/api/trips/' + T.id);
+    T.data = got.join ? null : got;
+    T.join = got.join || null;
+    if (T.data && syncCfg[T.id]) await op(() => syncTrip(T.data)); // keep my own copies in step with what I am looking at
+  } else T.list = (await api('GET', '/api/trips')).trips;
+}
+function showTrips() { // fetch the latest, then draw
+  paintTrips();
+  return tripOp(async () => {
+    try { await loadTrips(); }
+    catch (e) { // e.g. the trip was deleted: say so, and fall back to the list
+      if (!T.id) throw e;
+      T.id = T.data = T.join = null;
+      toast('Trips: ' + (e && e.message || e), true);
+      await loadTrips();
+    }
+    paintTrips();
+  });
+}
+function openTrip(id) { T.id = id; T.data = T.join = null; window.scrollTo(0, 0); showTrips(); }
+function leaveTrip() { T.id = T.data = T.join = null; window.scrollTo(0, 0); showTrips(); }
+
+function paintTrips() {
+  const host = $('tab-trips');
+  if (T.id && T.data) host.replaceChildren(...tripView(T.data));
+  else if (T.id && T.join) host.replaceChildren(joinView(T.join));
+  else if (T.id || !T.list) host.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'empty', text: 'Loading…' })));
+  else host.replaceChildren(tripListView(T.list));
+}
+
+function sheet(title, ...content) { // same pop-up panel the edit screen uses
+  lastFocus = document.activeElement;
+  const close = h('button', { type: 'button', class: 'btn round', 'aria-label': 'Close', text: '✕', onclick: closeSheet });
+  $('sheet').replaceChildren(h('div', { class: 'sheet-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'row sheet-top' }, h('h2', { text: title }), close), ...content));
+  $('sheet').hidden = false;
+  document.body.classList.add('modal');
+  close.focus();
+  try { if (supports('6.1')) tg.BackButton.show(); } catch {}
+}
+
+/* ---------- list of trips ---------- */
+function tripListView(list) {
+  return h('div', { class: 'card' }, h('h2', { text: '✈️ Trips' }),
+    h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
+    list.length
+      ? list.map(t => h('button', { type: 'button', class: 'item', 'aria-label': `Open ${t.name}`, onclick: () => { haptic(); openTrip(t.id); } },
+          h('span', { class: 'ico', text: '🧳', 'aria-hidden': 'true' }),
+          h('span', { class: 'grow' }, h('span', { class: 't', text: t.name }), h('span', { class: 'hint', text: `${people(t.people)} · ${t.cur}` })),
+          h('span', { class: 'hint', text: '›', 'aria-hidden': 'true' })))
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Start one and invite your friends.'),
+    h('button', { type: 'button', class: 'btn primary', style: { marginTop: '10px' }, text: 'Start a trip', onclick: newTripSheet }));
+}
+function newTripSheet() {
+  const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Trip name, e.g. Japan in December', 'aria-label': 'Trip name', autocomplete: 'off' });
+  const cur = h('select', { 'aria-label': 'Currency' }, CURRENCIES.map(c => h('option', { value: c, text: c })));
+  cur.value = set.cur;
+  sheet('Start a trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    if (!name.value.trim()) { toast('Give the trip a name'); name.focus(); return; }
+    tripOp(async () => {
+      const made = await api('POST', '/api/trips', { name: name.value, cur: cur.value });
+      haptic('success');
+      closeSheet();
+      T.list = null;
+      openTrip(made.id);
+    });
+  } }, name,
+    h('label', { class: 'field', text: 'Currency for this trip', style: { marginTop: 0 } }), cur,
+    h('div', { class: 'hint', style: { margin: '8px 0 12px' }, text: 'Everything in a trip is in one currency.' }),
+    h('button', { class: 'btn primary', type: 'submit', text: 'Create trip' })));
+  name.focus();
+}
+
+/* ---------- invited, not in the trip yet ---------- */
+function joinView(j) {
+  const join = claim => tripOp(async () => {
+    await api('POST', `/api/trips/${j.id}/join`, claim == null ? {} : { claim });
+    haptic('success');
+    T.list = null;
+    await loadTrips();
+    paintTrips();
+  });
+  return h('div', { class: 'card stack' }, h('h2', { text: `Join “${j.name}”?` }),
+    h('div', { class: 'hint', text: `${people(j.people)} so far · ${j.cur}. Everyone in the trip sees its shared expenses and your Telegram first name.` }),
+    j.guests.length ? [h('div', { class: 'sub', text: 'Already on the list? Tap your name:' }),
+      ...j.guests.map(g => h('button', { type: 'button', class: 'btn wide', text: `I'm ${g.name}`, onclick: () => join(g.mid) }))] : null,
+    h('button', { type: 'button', class: 'btn primary', text: j.guests.length ? "I'm not on the list: join as new" : 'Join trip', onclick: () => join() }),
+    h('button', { type: 'button', class: 'btn wide', text: 'Not now', onclick: leaveTrip }));
+}
+
+/* ---------- one trip ---------- */
+function tripView(d) {
+  const money = cents => tripFmt(d.trip.cur).format(cents / 100);
+  const nameOf = mid => { const m = d.members.find(x => x.mid === mid); return m ? m.name + (mid === d.me ? ' (you)' : '') : 'Someone'; };
+  const { bal, spent, pays } = tripMath(d), mine = bal.get(d.me) || 0;
+  const myShare = d.items.filter(i => i.kind !== 'pay').reduce((t, i) => t + (i.shares[d.me] || 0), 0);
+
+  const hero = h('div', { class: 'card hero' },
+    h('div', { class: 'lab', text: d.trip.name }),
+    h('div', { class: 'big', text: money(spent) }),
+    h('div', { class: 'lab', text: `spent together by ${people(d.members.length)}` }),
+    h('div', { class: 'pills' },
+      h('span', { class: 'pill glass', text: mine > 0 ? `You get back ${money(mine)}` : mine < 0 ? `You owe ${money(-mine)}` : "You're all settled" }),
+      h('span', { class: 'pill glass', text: `Your share ${money(myShare)}` })));
+
+  const balances = h('div', { class: 'card' }, h('h2', { text: '⚖️ Balances' }),
+    d.members.map(m => { const v = bal.get(m.mid) || 0; return h('div', { class: 'who' },
+      h('span', { class: 'grow', text: nameOf(m.mid) }),
+      h('span', { class: 'amt ' + (v > 0 ? 'plus' : v < 0 ? 'minus' : ''), text: v > 0 ? `gets back ${money(v)}` : v < 0 ? `owes ${money(-v)}` : 'settled' })); }),
+    pays.length ? [h('div', { class: 'sub', text: 'Simplest way to settle up' }),
+      ...pays.map(p => h('div', { class: 'who' },
+        h('span', { class: 'grow', text: `${nameOf(p.from)} pays ${nameOf(p.to)} ${money(p.cents)}` }),
+        h('button', { type: 'button', class: 'btn small', text: 'Mark paid', onclick: () => confirmThen(`Record that ${nameOf(p.from)} paid ${nameOf(p.to)} ${money(p.cents)}?`, () => saveItem({
+          id: newItemId(), kind: 'pay', day: ymd(today()), cents: p.cents, note: '', paid_by: p.from, shares: { [p.to]: p.cents } }, 'Recorded')) })))] : null);
+
+  const byDay = new Map();
+  for (const it of d.items) byDay.set(it.day, [...(byDay.get(it.day) || []), it]);
+  const log = h('div', { class: 'card' }, h('h2', { text: '🧾 Shared expenses' }),
+    d.items.length ? [...byDay].flatMap(([day, items]) => [h('div', { class: 'day' }, h('span', { text: dayLabel(day) })),
+      ...items.map(it => {
+        const pay = it.kind === 'pay', to = pay ? Number(Object.keys(it.shares)[0]) : 0, n = Object.keys(it.shares).length;
+        return h('button', { type: 'button', class: 'item', 'aria-label': `${it.note || (pay ? 'Pay-back' : 'Expense')}, ${money(it.cents)}. Open`, onclick: () => pay ? paySheet(d, it, nameOf, money) : itemSheet(d, it) },
+          h('span', { class: 'ico', text: pay ? '🤝' : '🧾', 'aria-hidden': 'true' }),
+          h('span', { class: 'grow' },
+            h('span', { class: 't', text: pay ? `${nameOf(it.paid_by)} paid ${nameOf(to)}` : it.note || 'Expense' }),
+            h('span', { class: 'hint', text: pay ? 'Pay-back' : `${nameOf(it.paid_by)} paid · split between ${n === d.members.length ? 'everyone' : people(n)}` })),
+          h('span', { class: 'amt', text: money(it.cents) }));
+      })])
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🌱', 'aria-hidden': 'true' }), 'Nothing shared yet. Add the first expense above.'));
+
+  const guest = h('input', { type: 'text', maxlength: 30, placeholder: 'Add someone by name', 'aria-label': 'Name of the person to add', autocomplete: 'off' });
+  const crew = h('div', { class: 'card' }, h('h2', { text: '👥 People' }),
+    d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: nameOf(m.mid) }), h('span', { class: 'hint', text: m.joined ? 'joined' : 'not joined yet' }),
+      m.mid === d.me || (!d.trip.mine && m.joined) ? null : h('button', { type: 'button', class: 'btn small danger', text: 'Remove', 'aria-label': `Remove ${m.name} from the trip`, onclick: () => confirmThen(`Remove ${m.name} from “${d.trip.name}”?`, () => tripOp(async () => {
+        await api('DELETE', `/api/trips/${d.trip.id}/guests?mid=${encodeURIComponent(m.mid)}`);
+        haptic('success');
+        toast(`Removed ${m.name}`);
+        await loadTrips();
+        paintTrips();
+      })) }))),
+    h('form', { class: 'row', style: { marginTop: '8px' }, novalidate: true, onsubmit: ev => {
+      ev.preventDefault();
+      if (!guest.value.trim()) { guest.focus(); return; }
+      tripOp(async () => { await api('POST', `/api/trips/${d.trip.id}/guests`, { name: guest.value }); haptic('success'); await loadTrips(); paintTrips(); });
+    } }, guest, h('button', { type: 'submit', class: 'btn', style: { flex: 'none' }, text: 'Add' })),
+    h('div', { class: 'hint', style: { marginTop: '8px' }, text: 'Someone added by name can take their spot when they open the invite link.' }),
+    d.trip.mine ? h('button', { type: 'button', class: 'btn danger', text: 'Delete this trip', onclick: () => confirmThen(`Delete “${d.trip.name}” and all its expenses for everyone? This cannot be undone.`, () => tripOp(async () => {
+      await api('DELETE', '/api/trips/' + d.trip.id);
+      if (syncCfg[d.trip.id]) { delete syncCfg[d.trip.id]; await op(writeSync); } // what was copied stays, as ordinary expenses
+      toast('Trip deleted');
+      T.list = null;
+      leaveTrip();
+    })) }) : null);
+
+  return [
+    h('div', { class: 'row', style: { marginBottom: '10px' } },
+      h('button', { type: 'button', class: 'btn small', text: '‹ All trips', onclick: () => { haptic(); T.list = null; leaveTrip(); } }),
+      h('button', { type: 'button', class: 'btn small', text: '🔗 Invite friends', onclick: () => inviteSheet(d) })),
+    hero,
+    h('button', { type: 'button', class: 'btn primary', style: { marginBottom: '12px' }, text: 'Add a shared expense', onclick: () => itemSheet(d) }),
+    balances, log, syncCard(d), crew];
+}
+
+const newItemId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5); // extra letters: two people may add at the same moment
+function saveItem(item, message) {
+  return tripOp(async () => {
+    await api('PUT', `/api/trips/${T.id}/items`, item);
+    haptic('success');
+    closeSheet();
+    toast(message);
+    await loadTrips();
+    paintTrips();
+  });
+}
+function removeItem(id) {
+  confirmThen('Delete this for everyone in the trip?', () => tripOp(async () => {
+    await api('DELETE', `/api/trips/${T.id}/items?id=${encodeURIComponent(id)}`);
+    closeSheet();
+    toast('Deleted');
+    await loadTrips();
+    paintTrips();
+  }));
+}
+
+function inviteSheet(d) {
+  const link = `https://t.me/${BOT_NAME}?startapp=${d.trip.id}`;
+  sheet('Invite friends', h('div', { class: 'stack' },
+    h('div', { class: 'hint', text: 'Anyone who opens this link can join the trip and see its shared expenses, so only send it to the people on the trip.' }),
+    h('div', { class: 'linkbox', text: link }),
+    supports('6.1') ? h('button', { type: 'button', class: 'btn primary', text: 'Send in a Telegram chat', onclick: () => {
+      try { tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join “${d.trip.name}” on Kaya to split our costs`)}`); } catch { toast('Could not open the share screen. Copy the link instead.'); }
+    } }) : null,
+    h('button', { type: 'button', class: 'btn wide', text: 'Copy link', onclick: async () => toast(await copyText(link) ? 'Link copied' : 'Could not copy. Press and hold the link to copy it.') })));
+}
+
+function paySheet(d, it, nameOf, money) {
+  const to = Number(Object.keys(it.shares)[0]);
+  sheet('Pay-back', h('div', { class: 'stack' },
+    h('div', { text: `${nameOf(it.paid_by)} paid ${nameOf(to)} ${money(it.cents)} on ${dayLabel(it.day).toLowerCase()}.` }),
+    h('button', { type: 'button', class: 'btn danger', text: 'Delete this pay-back', onclick: () => removeItem(it.id) })));
+}
+
+// Add or edit a shared expense: who paid, and how it is split (evenly, or an amount per person).
+function itemSheet(d, it) {
+  const symbol = (tripFmt(d.trip.cur).formatToParts(0).find(p => p.type === 'currency') || {}).value || '';
+  const money = cents => tripFmt(d.trip.cur).format(cents / 100);
+  const label = m => m.name + (m.mid === d.me ? ' (you)' : '');
+  const amount = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount', autocomplete: 'off', value: it ? (it.cents / 100).toFixed(2).replace(/\.00$/, '') : '' });
+  const note = h('input', { type: 'text', maxlength: 60, placeholder: 'What was it for?', 'aria-label': 'Note', autocomplete: 'off', value: it ? it.note : '' });
+  const date = h('input', { type: 'date', 'aria-label': 'Date', value: it ? it.day : ymd(today()) });
+  const payer = h('select', { 'aria-label': 'Who paid' }, d.members.map(m => h('option', { value: m.mid, text: label(m) })));
+  payer.value = it ? it.paid_by : d.me;
+
+  // An old expense opens in "evenly" when its shares are even, otherwise in "custom" with its amounts filled in.
+  const old = it ? Object.values(it.shares) : [];
+  let mode = it && Math.max(...old) - Math.min(...old) > 1 ? 'custom' : 'even';
+  const inSplit = new Set(it ? Object.keys(it.shares).map(Number) : d.members.map(m => m.mid));
+  const chips = h('div', { class: 'chips wrapchips', role: 'group', 'aria-label': 'Split between' }, d.members.map(m =>
+    h('button', { type: 'button', class: 'chip', 'aria-pressed': inSplit.has(m.mid) ? 'true' : 'false', text: label(m), onclick: ev => {
+      inSplit.has(m.mid) ? inSplit.delete(m.mid) : inSplit.add(m.mid);
+      ev.currentTarget.setAttribute('aria-pressed', inSplit.has(m.mid) ? 'true' : 'false');
+      haptic(); summary();
+    } })));
+  const custom = new Map(d.members.map(m => [m.mid, h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': `Amount for ${m.name}`, autocomplete: 'off',
+    value: it && mode === 'custom' && it.shares[m.mid] ? (it.shares[m.mid] / 100).toFixed(2).replace(/\.00$/, '') : '', oninput: () => summary() })]));
+  const rows = h('div', {}, d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: label(m) }), custom.get(m.mid))));
+  const info = h('div', { class: 'hint', style: { margin: '6px 0 12px' }, role: 'status' });
+
+  const customShares = () => { // -> { shares, total } or null when a box holds something that is not an amount
+    const shares = {};
+    let total = 0;
+    for (const [mid, box] of custom) {
+      if (!box.value.trim() || /^0+([.,]0*)?$/.test(box.value.trim())) continue;
+      const cents = parseCents(box.value);
+      if (!cents) return null;
+      shares[mid] = cents; total += cents;
+    }
+    return { shares, total };
+  };
+  function summary() {
+    const cents = parseCents(amount.value);
+    chips.hidden = mode !== 'even';
+    rows.hidden = mode !== 'custom';
+    if (mode === 'even') info.textContent = !inSplit.size ? 'Pick at least one person.' : cents ? `${money(Math.floor(cents / inSplit.size))} each, between ${people(inSplit.size)}.` : `Split between ${people(inSplit.size)}.`;
+    else {
+      const c = customShares();
+      info.textContent = !c ? 'Use plain amounts, like 12.50.' : !cents ? `${money(c.total)} entered so far.` : c.total === cents ? 'Adds up to the total. ✓'
+        : c.total < cents ? `${money(cents - c.total)} still to give to someone.` : `${money(c.total - cents)} more than the total.`;
+    }
+  }
+  amount.addEventListener('input', summary);
+  const modeSeg = seg([['even', 'Split evenly'], ['custom', 'Custom amounts']], mode, v => { mode = v; summary(); }, 'How to split');
+  summary();
+
+  sheet(it ? 'Edit shared expense' : 'Add a shared expense', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const cents = parseCents(amount.value);
+    if (!cents) { toast('Enter an amount like 12.50'); amount.focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) { toast('Pick a date'); return; }
+    let shares;
+    if (mode === 'even') {
+      if (!inSplit.size) { toast('Pick at least one person to split between'); return; }
+      shares = splitEvenly(cents, d.members.map(m => m.mid).filter(mid => inSplit.has(mid)));
+    } else {
+      const c = customShares();
+      if (!c) { toast('Use plain amounts, like 12.50'); return; }
+      if (c.total !== cents) { toast(`The amounts add up to ${money(c.total)}, but the total is ${money(cents)}`); return; }
+      shares = c.shares;
+    }
+    saveItem({ id: it ? it.id : newItemId(), kind: 'expense', day: date.value, cents, note: note.value.trim(), paid_by: Number(payer.value), shares }, it ? 'Saved' : `Added ${money(cents)}`);
+  } },
+    h('div', { class: 'amount' }, h('span', { class: 'cur', text: symbol, 'aria-hidden': 'true' }), amount),
+    note,
+    h('label', { class: 'field', text: 'Who paid', style: { marginTop: 0 } }), payer,
+    h('label', { class: 'field', text: 'Date' }), date,
+    h('label', { class: 'field', text: 'How to split' }), modeSeg,
+    h('div', { style: { marginTop: '10px' } }, chips, rows), info,
+    h('button', { class: 'btn primary', type: 'submit', text: it ? 'Save changes' : 'Add expense' })),
+    it ? h('button', { type: 'button', class: 'btn danger', text: 'Delete this expense', onclick: () => removeItem(it.id) }) : null);
+  if (!it) amount.focus();
+}
+
+/* =====================================================================
+   Tabs + start-up
+   ===================================================================== */
+const TABS = [['home', '🏠', 'Home'], ['insights', '📊', 'Insights'], ['history', '🧾', 'History'], ...(tripsOn ? [['trips', '✈️', 'Trips']] : []), ['settings', '⚙️', 'Settings']];
+function refresh() {
+  if (S.tab === 'home') renderHome();
+  else if (S.tab === 'insights') renderInsights();
+  else if (S.tab === 'history') renderHistory();
+  else if (S.tab === 'trips') showTrips();
+}
+function switchTab(name) {
+  S.tab = name;
+  for (const [id] of TABS) $('tab-' + id).hidden = id !== name;
+  for (const b of $('nav').children) b.setAttribute('aria-selected', b.dataset.tab === name);
+  window.scrollTo(0, 0);
+  refresh();
+}
+
+try { absorb(localStorage.getItem('settings')); } catch {} // instant start with the last-used look
+try { absorbCats(localStorage.getItem('categories')); } catch {}
+try { if (tripsOn) absorbSync(localStorage.getItem('tripsync')); } catch {}
+setCurrency();
+applyTheme();
+for (const [id, emoji, name] of TABS) $('nav').append(h('button', { type: 'button', role: 'tab', 'data-tab': id, 'aria-controls': 'tab-' + id, onclick: () => { haptic(); switchTab(id); } },
+  h('span', { class: 'e', text: emoji, 'aria-hidden': 'true' }), h('span', { text: name })));
+$('homeForm').append(buildForm({}));
+buildInsightsControls();
+buildHistoryControls();
+buildSettings();
+
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.plot')) document.querySelectorAll('.plot').forEach(clearPlot); });
+// iPhones keep the keyboard open when you tap elsewhere, so close it ourselves.
+// Capture phase: runs first, so a button that focuses a field afterwards still works.
+// Listens on the containers, not document, because iOS does not send document taps on plain areas.
+for (const id of ['app', 'sheet']) $(id).addEventListener('click', e => {
+  const field = document.activeElement;
+  if (field && field.matches('input, textarea') && !e.target.closest('input, textarea, select, label, .amount')) field.blur();
+}, true);
+// Hide the bottom bar while the keyboard is open so it does not cover the form.
+document.addEventListener('focusin', e => { if (e.target.matches('input:not([type=range]):not([type=date]), textarea')) document.body.classList.add('kb'); });
+document.addEventListener('focusout', () => document.body.classList.remove('kb'));
+let resizeTimer, lastWidth = window.innerWidth;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (window.innerWidth !== lastWidth) { lastWidth = window.innerWidth; if (S.tab === 'insights') renderInsights(); } }, 150); });
+let hiddenAt = 0; // coming back after a while: re-read, in case something was added on another device
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 30000) { cache.clear(); refresh(); syncAllTrips(); } });
+try { darkQuery.addEventListener('change', applyTheme); } catch { try { darkQuery.addListener(applyTheme); } catch {} }
+if (tg) {
+  try { tg.ready(); tg.expand(); tg.onEvent('themeChanged', applyTheme); if (supports('6.1')) tg.BackButton.onClick(closeSheet); } catch {}
+}
+
+(async () => {
+  if (useCloud) await op(async () => { // settings follow the person across devices
+    const got = await store.getMany(['settings', 'categories', ...(tripsOn ? ['tripsync'] : [])]);
+    const saved = got.settings;
+    if (got.tripsync) { absorbSync(got.tripsync); try { localStorage.setItem('tripsync', got.tripsync); } catch {} }
+    if (got.categories) { absorbCats(got.categories); try { localStorage.setItem('categories', got.categories); } catch {} }
+    if (saved) { absorb(saved); try { localStorage.setItem('settings', saved); } catch {} }
+  });
+  setCurrency();
+  applyTheme();
+  paintSettings();
+  paintCats();
+  rebuildHomeForm();
+  S.periodSeg.set(set.period);
+  // Opened from a trip invite link: go straight to that trip.
+  let invited = '';
+  try { invited = tripsOn && /^[a-z0-9]{14}$/.test(tg.initDataUnsafe.start_param || '') ? tg.initDataUnsafe.start_param : ''; } catch {}
+  if (invited) T.id = invited;
+  switchTab(invited ? 'trips' : 'home');
+  syncAllTrips(); // only contacts the server when a trip is being copied into my own expenses
+})();
+</script>
+</body>
+</html>
