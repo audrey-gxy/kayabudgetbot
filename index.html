@@ -51,8 +51,6 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
   .btn:active, .tile:active, #nav button:active { transform: scale(.96); }
   .btn.primary { width: 100%; min-height: 52px; font-size: 17px; background: var(--accent); color: var(--accent-ink); }
   .btn.wide { width: 100%; }
-  .btn.soft { width: 100%; font-size: 15px; background: var(--accent-soft); color: var(--text); }
-  .pagetitle { font-size: 24px; font-weight: 800; line-height: 1.2; margin: 0 0 6px; color: var(--text); }
   .btn.small { min-height: 34px; padding: 4px 14px; font-size: 13px; }
   .btn.danger { width: 100%; margin-top: 8px; background: none; color: var(--danger); }
   .btn.round { width: 44px; padding: 0; font-size: 20px; flex: none; }
@@ -84,6 +82,10 @@ window.addEventListener('unhandledrejection', function (e) { showProblem(String(
   .meter { height: 10px; border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
   .meter i { display: block; height: 100%; min-width: 10px; border-radius: 999px; background: currentColor; transition: width .5s cubic-bezier(.2,.8,.2,1); }
   .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .box { border-radius: 18px; padding: 10px 12px; min-width: 0; }
+  .box small { display: block; font-size: 12px; font-weight: 700; opacity: .92; }
+  .box b { display: block; font-size: 19px; font-weight: 800; overflow-wrap: anywhere; }
   .pill { border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
   .pill b { font-weight: 800; }
   button.pill { min-height: 34px; }
@@ -746,9 +748,10 @@ async function renderHome() {
     hero.append(
       h('div', { class: 'meter glass', role: 'progressbar', 'aria-label': 'Budget used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.min(100, Math.round(spent / set.budget * 100)) },
         h('i', { style: { width: Math.min(100, spent / set.budget * 100) + '%' } })),
-      h('div', { class: 'lab', text: left >= 0
-        ? `${money(left)} left of ${money(set.budget)} · about ${money(left / daysLeft)} a day`
-        : `⚠️ Over your ${money(set.budget)} budget by ${money(-left)}` }));
+      h('div', { class: 'lab', text: left >= 0 ? `${money(left)} left of ${money(set.budget)}` : `⚠️ Over your ${money(set.budget)} budget by ${money(-left)}` }),
+      h('div', { class: 'two' },
+        h('div', { class: 'box glass' }, h('small', { text: 'Safe to spend' }), h('b', { text: left > 0 ? money(left / daysLeft) + ' / day' : '–' }), h('small', { text: left > 0 ? `next ${plural(daysLeft, 'day')}` : 'budget used up' })),
+        h('div', { class: 'box glass' }, h('small', { text: 'Spent so far' }), h('b', { text: money(spent / t.getDate()) + ' / day' }), h('small', { text: `average over ${plural(t.getDate(), 'day')}` }))));
   } else {
     hero.append(h('button', { type: 'button', class: 'pill glass', text: '🎯 Set a monthly budget', onclick: () => { switchTab('settings'); $('budgetInput').focus(); } }));
   }
@@ -1469,21 +1472,21 @@ function sheet(title, ...content) { // same pop-up panel the edit screen uses
 
 /* ---------- list of trips ---------- */
 function tripListView(list) {
-  return h('div', { class: 'card' }, h('h2', { class: 'pagetitle', text: '✈️ Trips' }),
-    h('div', { class: 'hint', style: { marginBottom: '14px', color: 'var(--text2)' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
-    h('button', { type: 'button', class: 'btn soft', style: { marginBottom: '6px' }, text: '＋ New Trip', onclick: newTripSheet }),
+  return h('div', { class: 'card' }, h('h2', { text: '✈️ Trips' }),
+    h('div', { class: 'hint', style: { marginBottom: '10px' }, text: 'Split costs with friends. Only trips are shared with the people in them. Your own spending stays private.' }),
     list.length
       ? list.map(t => h('button', { type: 'button', class: 'item', 'aria-label': `Open ${t.name}`, onclick: () => { haptic(); openTrip(t.id); } },
           h('span', { class: 'ico', text: '🧳', 'aria-hidden': 'true' }),
           h('span', { class: 'grow' }, h('span', { class: 't', text: t.name }), h('span', { class: 'hint', text: `${people(t.people)} · ${t.cur}` })),
           h('span', { class: 'hint', text: '›', 'aria-hidden': 'true' })))
-      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Tap New Trip and invite your friends.'));
+      : h('div', { class: 'empty' }, h('span', { class: 'e', text: '🧳', 'aria-hidden': 'true' }), 'No trips yet. Start one and invite your friends.'),
+    h('button', { type: 'button', class: 'btn primary', style: { marginTop: '10px' }, text: 'Start a trip', onclick: newTripSheet }));
 }
 function newTripSheet() {
   const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Trip name, e.g. Japan in December', 'aria-label': 'Trip name', autocomplete: 'off' });
   const cur = h('select', { 'aria-label': 'Currency' }, CURRENCIES.map(c => h('option', { value: c, text: c })));
   cur.value = set.cur;
-  sheet('New Trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
+  sheet('Start a trip', h('form', { class: 'form', novalidate: true, onsubmit: ev => {
     ev.preventDefault();
     if (!name.value.trim()) { toast('Give the trip a name'); name.focus(); return; }
     tripOp(async () => {
@@ -1560,7 +1563,7 @@ function tripView(d) {
   const guest = h('input', { type: 'text', maxlength: 30, placeholder: 'Add someone by name', 'aria-label': 'Name of the person to add', autocomplete: 'off' });
   const crew = h('div', { class: 'card' }, h('h2', { text: '👥 People' }),
     d.members.map(m => h('div', { class: 'who' }, h('span', { class: 'grow', text: nameOf(m.mid) }), h('span', { class: 'hint', text: m.joined ? 'joined' : 'not joined yet' }),
-      m.mid === d.me || (!d.trip.mine && m.joined) ? null : h('button', { type: 'button', class: 'btn small danger', style: { width: 'auto', marginTop: '0', flex: 'none' }, text: 'Remove', 'aria-label': `Remove ${m.name} from the trip`, onclick: () => confirmThen(`Remove ${m.name} from “${d.trip.name}”?`, () => tripOp(async () => {
+      m.mid === d.me || (!d.trip.mine && m.joined) ? null : h('button', { type: 'button', class: 'btn small danger', text: 'Remove', 'aria-label': `Remove ${m.name} from the trip`, onclick: () => confirmThen(`Remove ${m.name} from “${d.trip.name}”?`, () => tripOp(async () => {
         await api('DELETE', `/api/trips/${d.trip.id}/guests?mid=${encodeURIComponent(m.mid)}`);
         haptic('success');
         toast(`Removed ${m.name}`);
